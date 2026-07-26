@@ -20,6 +20,9 @@ interface DocumentMeta {
   size: number
   status: 'uploaded' | 'parsing' | 'parsed' | 'chunked' | 'embedding' | 'indexed' | 'failed'
   uploadedAt: string
+  pageCount?: number
+  characterCount?: number
+  error?: string
 }
 
 const SUGGESTIONS = [
@@ -57,6 +60,21 @@ export default function App() {
 
     fetchDocuments()
   }, [])
+
+  // Auto-poll documents list if any document is currently in 'uploaded' or 'parsing' state
+  useEffect(() => {
+    const hasPendingDocs = documents.some(
+      (doc) => doc.status === 'uploaded' || doc.status === 'parsing',
+    )
+
+    if (!hasPendingDocs) return
+
+    const interval = setInterval(() => {
+      fetchDocuments()
+    }, 2000)
+
+    return () => clearInterval(interval)
+  }, [documents])
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -218,7 +236,7 @@ export default function App() {
           <div className="navbar-logo">⚖️</div>
           <div>
             <span className="navbar-title">Legal Research Assistant</span>
-            <span className="navbar-phase">Phase 4 · Documents</span>
+            <span className="navbar-phase">Phase 5 · PDF Parsing</span>
           </div>
 
           <button
@@ -306,6 +324,9 @@ export default function App() {
                         <span className={`doc-status-badge ${doc.status}`}>
                           {doc.status}
                         </span>
+                        {doc.pageCount && doc.pageCount > 1 && (
+                          <span>({doc.pageCount} pgs)</span>
+                        )}
                       </div>
                     </div>
                     <button

@@ -74,6 +74,16 @@ export class DocumentsController {
     return this.documentsService.findOne(id);
   }
 
+  @Get(':id/text')
+  getExtractedText(@Param('id') id: string): { text: string; pageCount: number; originalName: string } {
+    return this.documentsService.getExtractedText(id);
+  }
+
+  @Post(':id/parse')
+  async parseDocument(@Param('id') id: string): Promise<DocumentMeta> {
+    return this.documentsService.parseDocument(id);
+  }
+
   @Delete(':id')
   remove(@Param('id') id: string): { success: boolean } {
     const success = this.documentsService.remove(id);

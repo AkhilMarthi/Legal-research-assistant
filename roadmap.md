@@ -13,7 +13,7 @@
 | 2     | Basic Chat with Ollama      | ✅ Done |
 | 3     | Streaming Responses         | ✅ Done |
 | 4     | Document Upload             | ✅ Done |
-| 5     | PDF Parsing                 | ⬜ Todo |
+| 5     | PDF Parsing                 | ✅ Done |
 | 6     | Chunking Strategy           | ⬜ Todo |
 | 7     | Embeddings                  | ⬜ Todo |
 | 8     | Vector Database             | ⬜ Todo |
