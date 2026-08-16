@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { ChunkingService } from './chunking.service';
 import { DocumentsController } from './documents.controller';
 import { DocumentsService } from './documents.service';
 import { MarkdownParser } from './parsers/markdown.parser';
@@ -7,7 +8,13 @@ import { TxtParser } from './parsers/txt.parser';
 
 @Module({
   controllers: [DocumentsController],
-  providers: [DocumentsService, PdfParser, MarkdownParser, TxtParser],
-  exports: [DocumentsService],
+  providers: [
+    DocumentsService,
+    ChunkingService,
+    PdfParser,
+    MarkdownParser,
+    TxtParser,
+  ],
+  exports: [DocumentsService, ChunkingService],
 })
 export class DocumentsModule {}

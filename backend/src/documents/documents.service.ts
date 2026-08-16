@@ -1,6 +1,7 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { extname } from 'path';
+import { ChunkingService, DocumentChunk } from './chunking.service';
 import { MarkdownParser } from './parsers/markdown.parser';
 import { PdfParser } from './parsers/pdf.parser';
 import { TxtParser } from './parsers/txt.parser';
@@ -27,6 +28,7 @@ export interface DocumentMeta {
   previewText?: string;
   pageCount?: number;
   characterCount?: number;
+  chunkCount?: number;
   error?: string;
 }
 
@@ -39,10 +41,11 @@ export class DocumentsService {
     private readonly pdfParser: PdfParser,
     private readonly markdownParser: MarkdownParser,
     private readonly txtParser: TxtParser,
+    private readonly chunkingService: ChunkingService,
   ) {}
 
   /**
-   * Register newly uploaded file & trigger background parsing.
+   * Register newly uploaded file & trigger background parsing and chunking.
    */
   create(file: any): DocumentMeta {
     const docId = randomUUID();
@@ -59,18 +62,18 @@ export class DocumentsService {
 
     this.documents.set(docId, docMeta);
 
-    // Fire-and-forget async parsing so upload HTTP response returns immediately!
-    this.parseDocument(docId).catch((err) =>
-      this.logger.error(`Error parsing document ${docId}:`, err),
+    // Fire-and-forget async parsing & chunking pipeline
+    this.parseAndChunkDocument(docId).catch((err) =>
+      this.logger.error(`Error processing document ${docId}:`, err),
     );
 
     return docMeta;
   }
 
   /**
-   * Parse document text based on file extension / MIME type.
+   * Parse document text and split into legal chunks.
    */
-  async parseDocument(id: string): Promise<DocumentMeta> {
+  async parseAndChunkDocument(id: string): Promise<DocumentMeta> {
     const doc = this.findOne(id);
     doc.status = 'parsing';
     this.documents.set(id, doc);
@@ -93,13 +96,23 @@ export class DocumentsService {
       doc.characterCount = result.text.length;
       doc.status = 'parsed';
 
+      // Automatically run Chunking Strategy (Phase 6)
+      const chunks = await this.chunkingService.chunkText(
+        doc.id,
+        doc.originalName,
+        result.text,
+      );
+
+      doc.chunkCount = chunks.length;
+      doc.status = 'chunked';
+
       this.logger.log(
-        `Successfully parsed document "${doc.originalName}" (${doc.characterCount} chars, ${doc.pageCount} pages)`,
+        `Successfully processed document "${doc.originalName}": ${doc.characterCount} chars, ${doc.pageCount} pages, ${doc.chunkCount} chunks.`,
       );
     } catch (err: any) {
-      this.logger.error(`Parsing failed for document ${id}:`, err);
+      this.logger.error(`Processing failed for document ${id}:`, err);
       doc.status = 'failed';
-      doc.error = err.message || 'Parsing failed';
+      doc.error = err.message || 'Processing failed';
     }
 
     this.documents.set(id, doc);
@@ -132,6 +145,11 @@ export class DocumentsService {
     };
   }
 
+  getChunks(id: string): DocumentChunk[] {
+    this.findOne(id);
+    return this.chunkingService.getChunks(id);
+  }
+
   updateStatus(id: string, status: DocumentStatus): DocumentMeta {
     const doc = this.findOne(id);
     doc.status = status;
@@ -141,6 +159,7 @@ export class DocumentsService {
 
   remove(id: string): boolean {
     this.findOne(id);
+    this.chunkingService.removeChunks(id);
     return this.documents.delete(id);
   }
 }

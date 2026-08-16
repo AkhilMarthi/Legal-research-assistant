@@ -11,6 +11,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { diskStorage } from 'multer';
 import { extname } from 'path';
+import type { DocumentChunk } from './chunking.service';
 import type { DocumentMeta } from './documents.service';
 import { DocumentsService } from './documents.service';
 
@@ -79,9 +80,14 @@ export class DocumentsController {
     return this.documentsService.getExtractedText(id);
   }
 
+  @Get(':id/chunks')
+  getChunks(@Param('id') id: string): DocumentChunk[] {
+    return this.documentsService.getChunks(id);
+  }
+
   @Post(':id/parse')
   async parseDocument(@Param('id') id: string): Promise<DocumentMeta> {
-    return this.documentsService.parseDocument(id);
+    return this.documentsService.parseAndChunkDocument(id);
   }
 
   @Delete(':id')

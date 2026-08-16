@@ -14,7 +14,7 @@
 | 3     | Streaming Responses         | ✅ Done |
 | 4     | Document Upload             | ✅ Done |
 | 5     | PDF Parsing                 | ✅ Done |
-| 6     | Chunking Strategy           | ⬜ Todo |
+| 6     | Chunking Strategy           | ✅ Done |
 | 7     | Embeddings                  | ⬜ Todo |
 | 8     | Vector Database             | ⬜ Todo |
 | 9     | Similarity Search           | ⬜ Todo |
