@@ -64,25 +64,35 @@ export class EmbeddingsService {
   }
 
   /**
-   * Generates vector embeddings for an array of text chunks sequentially.
+   * Generates vector embeddings for an array of text chunks using a parallel worker pool.
    *
    * @param texts Array of string chunks
+   * @param concurrency Number of parallel requests to Ollama (default 5)
    * @returns Promise<number[][]> Array of 768-dimensional float arrays
    */
-  async generateBatchEmbeddings(texts: string[]): Promise<number[][]> {
-    this.logger.log(`[embedding-batch] processing ${texts.length} chunks`);
-    const embeddings: number[][] = [];
+  async generateBatchEmbeddings(texts: string[], concurrency = 5): Promise<number[][]> {
+    this.logger.log(
+      `[embedding-batch] processing ${texts.length} chunks with concurrency limit ${concurrency}`,
+    );
+    const results: number[][] = new Array(texts.length);
 
-    for (let i = 0; i < texts.length; i++) {
-      const vector = await this.generateEmbedding(texts[i]);
-      embeddings.push(vector);
-      if ((i + 1) % 50 === 0 || i === texts.length - 1) {
-        this.logger.log(
-          `[embedding-batch] progress: ${i + 1}/${texts.length} vectors generated`,
-        );
+    let currentIndex = 0;
+    const worker = async () => {
+      while (currentIndex < texts.length) {
+        const index = currentIndex++;
+        results[index] = await this.generateEmbedding(texts[index]);
+        if ((index + 1) % 50 === 0 || index === texts.length - 1) {
+          this.logger.log(
+            `[embedding-batch] progress: ${index + 1}/${texts.length} vectors generated`,
+          );
+        }
       }
-    }
+    };
 
-    return embeddings;
+    const workers = Array.from({ length: Math.min(concurrency, texts.length) }, () => worker());
+    await Promise.all(workers);
+
+    return results;
   }
 }
+

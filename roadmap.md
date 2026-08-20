@@ -16,7 +16,7 @@
 | 5     | PDF Parsing                 | ✅ Done |
 | 6     | Chunking Strategy           | ✅ Done |
 | 7     | Embeddings                  | ✅ Done |
-| 8     | Vector Database             | ⬜ Todo |
+| 8     | Vector Database             | ✅ Done |
 | 9     | Similarity Search           | ⬜ Todo |
 | 10    | RAG Pipeline                | ⬜ Todo |
 | 11    | Prompt Engineering          | ⬜ Todo |

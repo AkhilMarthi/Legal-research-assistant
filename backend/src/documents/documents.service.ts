@@ -1,6 +1,8 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
 import { extname } from 'path';
+import { EmbeddingsService } from '../embeddings/embeddings.service';
+import { VectorStoreService } from '../vector-store/vector-store.service';
 import { ChunkingService, DocumentChunk } from './chunking.service';
 import { MarkdownParser } from './parsers/markdown.parser';
 import { PdfParser } from './parsers/pdf.parser';
@@ -42,10 +44,12 @@ export class DocumentsService {
     private readonly markdownParser: MarkdownParser,
     private readonly txtParser: TxtParser,
     private readonly chunkingService: ChunkingService,
+    private readonly embeddingsService: EmbeddingsService,
+    private readonly vectorStoreService: VectorStoreService,
   ) {}
 
   /**
-   * Register newly uploaded file & trigger background parsing and chunking.
+   * Register newly uploaded file & trigger background parsing, chunking, embedding, and indexing.
    */
   create(file: any): DocumentMeta {
     const docId = randomUUID();
@@ -62,7 +66,7 @@ export class DocumentsService {
 
     this.documents.set(docId, docMeta);
 
-    // Fire-and-forget async parsing & chunking pipeline
+    // Fire-and-forget async processing pipeline
     this.parseAndChunkDocument(docId).catch((err) =>
       this.logger.error(`Error processing document ${docId}:`, err),
     );
@@ -71,7 +75,7 @@ export class DocumentsService {
   }
 
   /**
-   * Parse document text and split into legal chunks.
+   * Parse document text, split into legal chunks, generate embeddings, and index into Qdrant.
    */
   async parseAndChunkDocument(id: string): Promise<DocumentMeta> {
     const doc = this.findOne(id);
@@ -96,7 +100,7 @@ export class DocumentsService {
       doc.characterCount = result.text.length;
       doc.status = 'parsed';
 
-      // Automatically run Chunking Strategy (Phase 6)
+      // 1. Automatically run Chunking Strategy (Phase 6)
       const chunks = await this.chunkingService.chunkText(
         doc.id,
         doc.originalName,
@@ -105,9 +109,22 @@ export class DocumentsService {
 
       doc.chunkCount = chunks.length;
       doc.status = 'chunked';
+      this.documents.set(id, doc);
+
+      // 2. Automatically generate 768D Vector Embeddings via Ollama (Phase 7)
+      doc.status = 'embedding';
+      this.documents.set(id, doc);
+
+      const chunkTexts = chunks.map((c) => c.content);
+      const embeddings = await this.embeddingsService.generateBatchEmbeddings(chunkTexts);
+
+
+      // 3. Automatically Index vectors + metadata payload into Qdrant Vector DB (Phase 8)
+      await this.vectorStoreService.upsertChunks(chunks, embeddings);
+      doc.status = 'indexed';
 
       this.logger.log(
-        `Successfully processed document "${doc.originalName}": ${doc.characterCount} chars, ${doc.pageCount} pages, ${doc.chunkCount} chunks.`,
+        `Successfully indexed document "${doc.originalName}": ${doc.characterCount} chars, ${doc.pageCount} pages, ${doc.chunkCount} chunks into Qdrant!`,
       );
     } catch (err: any) {
       this.logger.error(`Processing failed for document ${id}:`, err);
@@ -160,6 +177,10 @@ export class DocumentsService {
   remove(id: string): boolean {
     this.findOne(id);
     this.chunkingService.removeChunks(id);
+    this.vectorStoreService.deleteDocumentPoints(id).catch((err) =>
+      this.logger.error(`Failed to delete Qdrant vectors for doc ${id}:`, err),
+    );
     return this.documents.delete(id);
   }
 }
+
