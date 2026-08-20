@@ -15,7 +15,7 @@
 | 4     | Document Upload             | ✅ Done |
 | 5     | PDF Parsing                 | ✅ Done |
 | 6     | Chunking Strategy           | ✅ Done |
-| 7     | Embeddings                  | ⬜ Todo |
+| 7     | Embeddings                  | ✅ Done |
 | 8     | Vector Database             | ⬜ Todo |
 | 9     | Similarity Search           | ⬜ Todo |
 | 10    | RAG Pipeline                | ⬜ Todo |
