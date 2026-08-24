@@ -111,6 +111,20 @@ export class ChatService {
             contextText = 'No relevant legal document context found in the vector database.';
           }
 
+          // Step 3b: Emit Structured Citations Metadata Event (Phase 13)
+          const citations = searchResults.map((res) => ({
+            chunkId: res.chunkId,
+            documentId: res.documentId,
+            filename: res.filename,
+            score: Number((res.score * 100).toFixed(1)),
+            text: res.text,
+            chunkIndex: res.chunkIndex,
+          }));
+
+          subscriber.next({
+            data: JSON.stringify({ citations }),
+          } as MessageEvent);
+
           // Step 4: Build RAG System Prompt with Legal Guardrails & Structured Output
           const ragSystemPrompt: OllamaMessage = {
             role: 'system',

@@ -1,10 +1,20 @@
 import { useEffect, useRef, useState } from 'react'
 
 // ── Types ──────────────────────────────────────────────────────────────────────
+interface Citation {
+  chunkId: string
+  documentId: string
+  filename: string
+  score: number
+  text: string
+  chunkIndex: number
+}
+
 interface Message {
   role: 'user' | 'assistant'
   content: string
   streaming?: boolean
+  citations?: Citation[]
 }
 
 interface HealthStatus {
@@ -203,8 +213,24 @@ export default function App() {
 
       let token = ''
       try {
-        const parsed = JSON.parse(event.data) as { token: string }
-        token = parsed.token
+        const parsed = JSON.parse(event.data) as { token?: string; citations?: Citation[] }
+        if (parsed.citations) {
+          setMessages((prev) => {
+            const updated = [...prev]
+            const last = updated[updated.length - 1]
+            if (last.role === 'assistant') {
+              updated[updated.length - 1] = {
+                ...last,
+                citations: parsed.citations,
+              }
+            }
+            return updated
+          })
+          return
+        }
+        if (parsed.token) {
+          token = parsed.token
+        }
       } catch {
         return
       }
@@ -259,7 +285,7 @@ export default function App() {
           <div className="navbar-logo">⚖️</div>
           <div>
             <span className="navbar-title">Legal Research Assistant</span>
-            <span className="navbar-phase">Phase 12 · Conversation Memory</span>
+            <span className="navbar-phase">Phase 13 · Source Citations</span>
           </div>
 
           <button
@@ -272,19 +298,39 @@ export default function App() {
           </button>
         </div>
 
-        <div className="status-pills">
-          {health && (
-            <>
-              <div className={`status-pill ${health.services.ollama ? 'online' : 'offline'}`}>
-                <span className="dot" />
-                Ollama
-              </div>
-              <div className={`status-pill ${health.services.qdrant ? 'online' : 'offline'}`}>
-                <span className="dot" />
-                Qdrant
-              </div>
-            </>
-          )}
+        <div className="navbar-status">
+          <button
+            onClick={handleClearHistory}
+            style={{
+              background: 'rgba(239, 68, 68, 0.1)',
+              border: '1px solid rgba(239, 68, 68, 0.3)',
+              color: '#f87171',
+              borderRadius: 6,
+              padding: '4px 10px',
+              fontSize: 12,
+              cursor: 'pointer',
+              marginRight: 12,
+            }}
+            title="Clear Chat Session Memory"
+          >
+            🧹 Clear Session
+          </button>
+
+          <div className="status-indicator">
+            <span
+              className={`status-dot ${
+                health?.status === 'ok' ? 'healthy' : 'unhealthy'
+              }`}
+            />
+            <span className="status-text">
+              {health?.status === 'ok' ? 'Connected' : 'Connecting…'}
+            </span>
+          </div>
+
+          <div className="models-info">
+            <span className="model-chip">llama3.2</span>
+            <span className="model-chip">nomic-embed-text</span>
+          </div>
         </div>
       </nav>
 
@@ -436,15 +482,65 @@ export default function App() {
 
 function MessageRow({ message }: { message: Message }) {
   const isUser = message.role === 'user'
+  const [showCitations, setShowCitations] = useState(true)
+
   return (
     <div className={`message-row ${isUser ? 'user' : ''}`}>
       <div className={`avatar ${isUser ? 'user' : 'ai'}`}>
         {isUser ? 'You' : '⚖️'}
       </div>
       <div className={`bubble ${isUser ? 'user' : 'ai'}`}>
-        {message.content}
+        <div style={{ whiteSpace: 'pre-wrap' }}>{message.content}</div>
         {message.streaming && message.content && (
           <span className="streaming-cursor">▍</span>
+        )}
+
+        {message.citations && message.citations.length > 0 && (
+          <div className="citations-container" style={{ marginTop: 14, paddingTop: 10, borderTop: '1px solid rgba(255, 255, 255, 0.12)' }}>
+            <button
+              onClick={() => setShowCitations(!showCitations)}
+              style={{
+                background: 'rgba(255, 255, 255, 0.05)',
+                border: '1px solid rgba(255, 255, 255, 0.12)',
+                borderRadius: 6,
+                padding: '4px 10px',
+                color: '#94a3b8',
+                fontSize: 12,
+                cursor: 'pointer',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+                fontWeight: 500,
+              }}
+            >
+              📚 {message.citations.length} Grounded Source Citations {showCitations ? '▲' : '▼'}
+            </button>
+
+            {showCitations && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
+                {message.citations.map((c, idx) => (
+                  <div
+                    key={c.chunkId || idx}
+                    style={{
+                      background: 'rgba(15, 23, 42, 0.6)',
+                      border: '1px solid rgba(51, 65, 85, 0.6)',
+                      borderRadius: 6,
+                      padding: 10,
+                      fontSize: 12,
+                    }}
+                  >
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, color: '#38bdf8' }}>
+                      <span>📄 {c.filename}</span>
+                      <span style={{ color: '#4ade80' }}>{c.score}% match</span>
+                    </div>
+                    <div style={{ marginTop: 6, color: '#cbd5e1', fontSize: 11, fontStyle: 'italic', lineHeight: 1.45 }}>
+                      "{c.text.length > 200 ? c.text.substring(0, 200) + '...' : c.text}"
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
         )}
       </div>
     </div>
