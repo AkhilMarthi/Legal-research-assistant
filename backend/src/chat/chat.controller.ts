@@ -11,16 +11,10 @@ import { Observable } from 'rxjs';
 import { ChatService } from './chat.service';
 
 /**
- * ChatController exposes two endpoints:
- *
- *  POST /chat          → full response (Phase 2, kept for reference)
- *  GET  /chat/stream   → SSE streaming response (Phase 3)
- *
- * Why GET for SSE?
- * The browser's built-in EventSource API only supports GET requests.
- * We pass the message as a query parameter.
- * If you needed POST + streaming (e.g. with a large body), you'd use
- * fetch() + ReadableStream on the frontend instead.
+ * ChatController exposes endpoints for:
+ *  - POST /chat               → full response (Phase 2)
+ *  - GET  /chat/stream        → basic SSE streaming (Phase 3)
+ *  - GET  /chat/rag/stream    → RAG SSE streaming (Phase 10)
  */
 @Controller('chat')
 export class ChatController {
@@ -51,5 +45,18 @@ export class ChatController {
   @Sse('stream')
   stream(@Query('message') message: string): Observable<MessageEvent> {
     return this.chatService.streamChat(message);
+  }
+
+  // ── Phase 10: RAG Streaming SSE response ───────────────────────────────────
+  /**
+   * GET /chat/rag/stream?message=...&documentId=...
+   * Performs RAG: Vector search in Qdrant ➔ Context Augmentation ➔ Token Streaming
+   */
+  @Sse('rag/stream')
+  streamRag(
+    @Query('message') message: string,
+    @Query('documentId') documentId?: string,
+  ): Observable<MessageEvent> {
+    return this.chatService.streamRagChat(message, documentId);
   }
 }

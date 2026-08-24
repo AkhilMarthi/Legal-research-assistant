@@ -17,8 +17,8 @@
 | 6     | Chunking Strategy           | ✅ Done |
 | 7     | Embeddings                  | ✅ Done |
 | 8     | Vector Database             | ✅ Done |
-| 9     | Similarity Search           | ⬜ Todo |
-| 10    | RAG Pipeline                | ⬜ Todo |
+| 9     | Similarity Search           | ✅ Done |
+| 10    | RAG Pipeline                | ✅ Done |
 | 11    | Prompt Engineering          | ⬜ Todo |
 | 12    | Conversation Memory         | ⬜ Todo |
 | 13    | Source Citations            | ⬜ Todo |

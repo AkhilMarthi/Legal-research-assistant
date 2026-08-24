@@ -7,10 +7,19 @@ export interface QdrantPointPayload {
   documentId: string;
   filename: string;
   text: string;
-  pageNumber: number;
   chunkIndex: number;
-  startChar: number;
-  endChar: number;
+  totalChunks: number;
+  characterCount: number;
+}
+
+export interface SearchResult {
+  chunkId: string;
+  documentId: string;
+  filename: string;
+  text: string;
+  chunkIndex: number;
+  totalChunks: number;
+  score: number;
 }
 
 @Injectable()
@@ -95,7 +104,6 @@ export class VectorStoreService implements OnModuleInit {
       } as Record<string, unknown>,
     }));
 
-
     // Batch upsert in groups of 100 for network efficiency
     const batchSize = 100;
     for (let i = 0; i < points.length; i += batchSize) {
@@ -113,6 +121,59 @@ export class VectorStoreService implements OnModuleInit {
       `Successfully indexed ${chunks.length} chunks into Qdrant collection "${this.collectionName}"!`,
     );
     return true;
+  }
+
+  /**
+   * Search for top-K most similar text chunks using a 768D query vector.
+   *
+   * @param queryVector 768D float array generated from user's search query
+   * @param limit Top-K results to return (default 4)
+   * @param documentId Optional document ID to filter search scope
+   * @returns Array of SearchResult objects sorted by score descending
+   */
+  async searchSimilar(
+    queryVector: number[],
+    limit = 4,
+    documentId?: string,
+  ): Promise<SearchResult[]> {
+    this.logger.log(
+      `[qdrant-search] executing similarity search (limit: ${limit}${documentId ? `, docFilter: ${documentId}` : ''})...`,
+    );
+
+    const filter = documentId
+      ? {
+          must: [
+            {
+              key: 'documentId',
+              match: {
+                value: documentId,
+              },
+            },
+          ],
+        }
+      : undefined;
+
+    const points = await this.qdrantClient.search(this.collectionName, {
+      vector: queryVector,
+      limit,
+      filter,
+      with_payload: true,
+    });
+
+    this.logger.log(`[qdrant-search] Qdrant returned ${points.length} matching points`);
+
+    return points.map((p) => {
+      const payload = (p.payload as Record<string, any>) ?? {};
+      return {
+        chunkId: (payload.chunkId as string) || String(p.id),
+        documentId: (payload.documentId as string) || '',
+        filename: (payload.filename as string) || '',
+        text: (payload.text as string) || '',
+        chunkIndex: (payload.chunkIndex as number) ?? 0,
+        totalChunks: (payload.totalChunks as number) ?? 0,
+        score: p.score,
+      };
+    });
   }
 
   /**

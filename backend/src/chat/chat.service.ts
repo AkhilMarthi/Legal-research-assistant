@@ -1,24 +1,19 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Observable } from 'rxjs';
+import { EmbeddingsService } from '../embeddings/embeddings.service';
+import { VectorStoreService } from '../vector-store/vector-store.service';
 
 /**
  * OllamaMessage represents one turn in a conversation.
- * The 'role' tells the LLM who is speaking:
- *   - 'system'    → instructions/persona. The LLM treats this as ground rules.
+ *   - 'system'    → instructions/persona/retrieved context.
  *   - 'user'      → the human's message.
- *   - 'assistant' → the LLM's previous reply (used in Phase 12 for memory).
+ *   - 'assistant' → the LLM's reply.
  */
 export interface OllamaMessage {
   role: 'system' | 'user' | 'assistant';
   content: string;
 }
 
-/**
- * ChatService handles all Ollama communication.
- * Supports both:
- *   - Full response (Phase 2): callOllama() → Promise<string>
- *   - Streaming    (Phase 3): streamOllama() → Observable<MessageEvent>
- */
 @Injectable()
 export class ChatService {
   private readonly logger = new Logger(ChatService.name);
@@ -28,7 +23,11 @@ export class ChatService {
   private readonly llmModel =
     process.env.OLLAMA_LLM_MODEL ?? 'llama3.2';
 
-  // ── The system prompt used by both chat() and streamChat() ─────────────────
+  constructor(
+    private readonly embeddingsService: EmbeddingsService,
+    private readonly vectorStoreService: VectorStoreService,
+  ) {}
+
   private readonly systemPrompt: OllamaMessage = {
     role: 'system',
     content:
@@ -68,6 +67,77 @@ export class ChatService {
       { role: 'user', content: userMessage },
     ];
     return this.streamOllama(messages);
+  }
+
+  // ── Phase 10: RAG Streaming response (Retrieval-Augmented Generation) ───────
+  /**
+   * Complete RAG Pipeline:
+   * 1. Converts user question to a 768D vector embedding via Ollama nomic-embed-text.
+   * 2. Performs Cosine Similarity Search in Qdrant Vector DB to find top 4 relevant legal chunks.
+   * 3. Constructs an Augmented Prompt containing the retrieved legal context.
+   * 4. Streams the fact-based response word-by-word via SSE Observable.
+   */
+  streamRagChat(userMessage: string, documentId?: string): Observable<MessageEvent> {
+    return new Observable<MessageEvent>((subscriber) => {
+      (async () => {
+        try {
+          this.logger.log(`[rag] retrieving context for query: "${userMessage}"`);
+
+          // Step 1: Embed User Question
+          const queryVector = await this.embeddingsService.generateEmbedding(userMessage);
+
+          // Step 2: Vector Similarity Search in Qdrant (Top 4 Chunks)
+          const searchResults = await this.vectorStoreService.searchSimilar(
+            queryVector,
+            4,
+            documentId,
+          );
+
+          this.logger.log(`[rag] retrieved ${searchResults.length} context chunks from Qdrant`);
+
+          // Step 3: Format Legal Context Block
+          let contextText = '';
+          if (searchResults.length > 0) {
+            contextText = searchResults
+              .map(
+                (res, i) =>
+                  `[Excerpt #${i + 1} | File: ${res.filename} | Match Confidence: ${(res.score * 100).toFixed(1)}%]:\n${res.text}`,
+              )
+              .join('\n\n---\n\n');
+          } else {
+            contextText = 'No relevant legal document context found in the vector database.';
+          }
+
+          // Step 4: Build RAG System Prompt
+          const ragSystemPrompt: OllamaMessage = {
+            role: 'system',
+            content:
+              'You are an expert Legal Research Assistant.\n' +
+              'Answer the user\'s question clearly and accurately strictly using the provided legal excerpts below.\n' +
+              'If the excerpts do not contain enough information to answer, state that clearly.\n' +
+              'Do NOT invent facts or cite external laws not mentioned in the context.\n\n' +
+              `=== LEGAL CONTEXT FROM DOCUMENTS ===\n${contextText}\n====================================`,
+          };
+
+          const messages: OllamaMessage[] = [
+            ragSystemPrompt,
+            { role: 'user', content: userMessage },
+          ];
+
+          // Step 5: Stream Response from Ollama
+          const sub = this.streamOllama(messages).subscribe({
+            next: (event) => subscriber.next(event),
+            error: (err) => subscriber.error(err),
+            complete: () => subscriber.complete(),
+          });
+
+          return () => sub.unsubscribe();
+        } catch (err) {
+          this.logger.error('[rag] error during RAG retrieval:', err);
+          subscriber.error(new ServiceUnavailableException('RAG retrieval failed.'));
+        }
+      })();
+    });
   }
 
   // ── Internal: Ollama full response ─────────────────────────────────────────

@@ -161,7 +161,8 @@ export default function App() {
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
     setLoading(true)
 
-    const url = `/api/chat/stream?message=${encodeURIComponent(content)}`
+    const url = `/api/chat/rag/stream?message=${encodeURIComponent(content)}`
+
     const es = new EventSource(url)
     eventSourceRef.current = es
 
@@ -236,7 +237,8 @@ export default function App() {
           <div className="navbar-logo">⚖️</div>
           <div>
             <span className="navbar-title">Legal Research Assistant</span>
-            <span className="navbar-phase">Phase 5 · PDF Parsing</span>
+            <span className="navbar-phase">Phase 10 · Full RAG Pipeline</span>
+
           </div>
 
           <button
