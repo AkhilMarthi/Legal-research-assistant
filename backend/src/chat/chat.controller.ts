@@ -1,24 +1,32 @@
 import {
   Body,
   Controller,
+  Delete,
   Get,
   HttpCode,
+  Param,
   Post,
   Query,
   Sse,
 } from '@nestjs/common';
 import { Observable } from 'rxjs';
+import { MemoryService } from '../memory/memory.service';
 import { ChatService } from './chat.service';
 
 /**
  * ChatController exposes endpoints for:
- *  - POST /chat               → full response (Phase 2)
- *  - GET  /chat/stream        → basic SSE streaming (Phase 3)
- *  - GET  /chat/rag/stream    → RAG SSE streaming (Phase 10)
+ *  - POST /chat                   → full response (Phase 2)
+ *  - GET  /chat/stream            → basic SSE streaming (Phase 3)
+ *  - GET  /chat/rag/stream        → RAG SSE streaming with memory (Phase 10 & 12)
+ *  - DELETE /chat/sessions/:id    → clear session memory (Phase 12)
+ *  - GET  /chat/sessions          → inspect active sessions (Phase 12)
  */
 @Controller('chat')
 export class ChatController {
-  constructor(private readonly chatService: ChatService) {}
+  constructor(
+    private readonly chatService: ChatService,
+    private readonly memoryService: MemoryService,
+  ) {}
 
   // ── Phase 2: Full response ─────────────────────────────────────────────────
   @Post()
@@ -47,16 +55,30 @@ export class ChatController {
     return this.chatService.streamChat(message);
   }
 
-  // ── Phase 10: RAG Streaming SSE response ───────────────────────────────────
+  // ── Phase 10 & 12: RAG Streaming SSE response with Session Memory ─────────
   /**
-   * GET /chat/rag/stream?message=...&documentId=...
-   * Performs RAG: Vector search in Qdrant ➔ Context Augmentation ➔ Token Streaming
+   * GET /chat/rag/stream?message=...&documentId=...&sessionId=...
+   * Performs RAG: Vector search in Qdrant ➔ Memory Context ➔ Token Streaming
    */
   @Sse('rag/stream')
   streamRag(
     @Query('message') message: string,
     @Query('documentId') documentId?: string,
+    @Query('sessionId') sessionId?: string,
   ): Observable<MessageEvent> {
-    return this.chatService.streamRagChat(message, documentId);
+    return this.chatService.streamRagChat(message, documentId, sessionId);
+  }
+
+  // ── Phase 12: Session Memory Management Endpoints ─────────────────────────
+  @Delete('sessions/:sessionId')
+  @HttpCode(200)
+  clearSession(@Param('sessionId') sessionId: string) {
+    this.memoryService.clearSession(sessionId);
+    return { success: true, message: `Session ${sessionId} cleared successfully` };
+  }
+
+  @Get('sessions')
+  getSessions() {
+    return { sessions: this.memoryService.getSessionsInfo() };
   }
 }

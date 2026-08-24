@@ -38,6 +38,16 @@ export default function App() {
   const [loading, setLoading] = useState(false)
   const [health, setHealth] = useState<HealthStatus | null>(null)
   
+  // Session Memory state (Phase 12)
+  const [sessionId, setSessionId] = useState<string>(() => {
+    let sid = localStorage.getItem('legal_assistant_session_id')
+    if (!sid) {
+      sid = 'session_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now()
+      localStorage.setItem('legal_assistant_session_id', sid)
+    }
+    return sid
+  })
+
   // Document state
   const [documents, setDocuments] = useState<DocumentMeta[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(true)
@@ -80,12 +90,24 @@ export default function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages])
 
+  const handleClearHistory = async () => {
+    try {
+      await fetch(`/api/chat/sessions/${sessionId}`, { method: 'DELETE' })
+      setMessages([])
+      const newSid = 'session_' + Math.random().toString(36).substring(2, 11) + '_' + Date.now()
+      localStorage.setItem('legal_assistant_session_id', newSid)
+      setSessionId(newSid)
+    } catch (err) {
+      console.error('Failed to clear session history', err)
+    }
+  }
+
   const fetchDocuments = async () => {
     try {
       const res = await fetch('/api/documents')
       if (res.ok) {
-        const data = await res.json()
-        setDocuments(data)
+        const data = (await res.json()) as { documents: DocumentMeta[] }
+        setDocuments(data.documents || [])
       }
     } catch (err) {
       console.error('Failed to fetch documents:', err)
@@ -161,7 +183,7 @@ export default function App() {
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
     setLoading(true)
 
-    const url = `/api/chat/rag/stream?message=${encodeURIComponent(content)}`
+    const url = `/api/chat/rag/stream?message=${encodeURIComponent(content)}&sessionId=${encodeURIComponent(sessionId)}`
 
     const es = new EventSource(url)
     eventSourceRef.current = es
@@ -237,8 +259,7 @@ export default function App() {
           <div className="navbar-logo">⚖️</div>
           <div>
             <span className="navbar-title">Legal Research Assistant</span>
-            <span className="navbar-phase">Phase 10 · Full RAG Pipeline</span>
-
+            <span className="navbar-phase">Phase 12 · Conversation Memory</span>
           </div>
 
           <button

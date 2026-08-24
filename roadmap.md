@@ -20,7 +20,7 @@
 | 9     | Similarity Search           | ✅ Done |
 | 10    | RAG Pipeline                | ✅ Done |
 | 11    | Prompt Engineering          | ✅ Done |
-| 12    | Conversation Memory         | ⬜ Todo |
+| 12    | Conversation Memory         | ✅ Done |
 | 13    | Source Citations            | ⬜ Todo |
 | 14    | Prompt Injection Protection | ⬜ Todo |
 | 15    | Caching                     | ⬜ Todo |

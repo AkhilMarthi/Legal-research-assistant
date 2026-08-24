@@ -1,6 +1,7 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { Observable } from 'rxjs';
 import { EmbeddingsService } from '../embeddings/embeddings.service';
+import { MemoryService } from '../memory/memory.service';
 import { VectorStoreService } from '../vector-store/vector-store.service';
 
 /**
@@ -26,6 +27,7 @@ export class ChatService {
   constructor(
     private readonly embeddingsService: EmbeddingsService,
     private readonly vectorStoreService: VectorStoreService,
+    private readonly memoryService: MemoryService,
   ) {}
 
   private readonly systemPrompt: OllamaMessage = {
@@ -69,19 +71,20 @@ export class ChatService {
     return this.streamOllama(messages);
   }
 
-  // ── Phase 10: RAG Streaming response (Retrieval-Augmented Generation) ───────
+  // ── Phase 10 & 12: RAG Streaming response with Session Memory ───────────────
   /**
-   * Complete RAG Pipeline:
+   * Complete RAG Pipeline with Conversation Memory:
    * 1. Converts user question to a 768D vector embedding via Ollama nomic-embed-text.
    * 2. Performs Cosine Similarity Search in Qdrant Vector DB to find top 4 relevant legal chunks.
-   * 3. Constructs an Augmented Prompt containing the retrieved legal context.
-   * 4. Streams the fact-based response word-by-word via SSE Observable.
+   * 3. Fetches past session history from MemoryService.
+   * 4. Constructs an Augmented Prompt containing the retrieved legal context and past conversation turns.
+   * 5. Streams the response word-by-word via SSE and saves user/assistant turns to MemoryService on completion.
    */
-  streamRagChat(userMessage: string, documentId?: string): Observable<MessageEvent> {
+  streamRagChat(userMessage: string, documentId?: string, sessionId?: string): Observable<MessageEvent> {
     return new Observable<MessageEvent>((subscriber) => {
       (async () => {
         try {
-          this.logger.log(`[rag] retrieving context for query: "${userMessage}"`);
+          this.logger.log(`[rag] retrieving context for query: "${userMessage}" (session: "${sessionId ?? 'none'}")`);
 
           // Step 1: Embed User Question
           const queryVector = await this.embeddingsService.generateEmbedding(userMessage);
@@ -125,16 +128,40 @@ export class ChatService {
               `=== LEGAL CONTEXT FROM DOCUMENTS ===\n${contextText}\n====================================`,
           };
 
+          // Step 5: Retrieve Conversation Memory for this session
+          const pastHistory = sessionId ? this.memoryService.getHistory(sessionId) : [];
+
           const messages: OllamaMessage[] = [
             ragSystemPrompt,
+            ...pastHistory,
             { role: 'user', content: userMessage },
           ];
 
-          // Step 5: Stream Response from Ollama
+          let fullAssistantReply = '';
+
+          // Step 6: Stream Response from Ollama & Accumulate Assistant Tokens
           const sub = this.streamOllama(messages).subscribe({
-            next: (event) => subscriber.next(event),
+            next: (event) => {
+              try {
+                const parsed = JSON.parse(event.data);
+                if (parsed.token) {
+                  fullAssistantReply += parsed.token;
+                }
+              } catch {
+                // Non-JSON or [DONE] event
+              }
+              subscriber.next(event);
+            },
             error: (err) => subscriber.error(err),
-            complete: () => subscriber.complete(),
+            complete: () => {
+              // On stream completion, persist memory if sessionId is provided
+              if (sessionId && fullAssistantReply.trim().length > 0) {
+                this.memoryService.addMessage(sessionId, { role: 'user', content: userMessage });
+                this.memoryService.addMessage(sessionId, { role: 'assistant', content: fullAssistantReply });
+                this.logger.log(`[memory] saved turn to session "${sessionId}"`);
+              }
+              subscriber.complete();
+            },
           });
 
           return () => sub.unsubscribe();

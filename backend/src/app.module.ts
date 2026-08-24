@@ -4,10 +4,11 @@ import { AppService } from './app.service';
 import { ChatModule } from './chat/chat.module';
 import { DocumentsModule } from './documents/documents.module';
 import { EmbeddingsModule } from './embeddings/embeddings.module';
+import { MemoryModule } from './memory/memory.module';
 import { VectorStoreModule } from './vector-store/vector-store.module';
 
 @Module({
-  imports: [ChatModule, DocumentsModule, EmbeddingsModule, VectorStoreModule],
+  imports: [ChatModule, DocumentsModule, EmbeddingsModule, VectorStoreModule, MemoryModule],
   controllers: [AppController],
   providers: [AppService],
 })
