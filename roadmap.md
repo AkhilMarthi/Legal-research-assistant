@@ -19,7 +19,7 @@
 | 8     | Vector Database             | ✅ Done |
 | 9     | Similarity Search           | ✅ Done |
 | 10    | RAG Pipeline                | ✅ Done |
-| 11    | Prompt Engineering          | ⬜ Todo |
+| 11    | Prompt Engineering          | ✅ Done |
 | 12    | Conversation Memory         | ⬜ Todo |
 | 13    | Source Citations            | ⬜ Todo |
 | 14    | Prompt Injection Protection | ⬜ Todo |
