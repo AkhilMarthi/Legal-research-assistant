@@ -25,8 +25,8 @@
 | 14    | Prompt Injection Protection | ✅ Done |
 | 15    | Caching                     | ✅ Done |
 | 16    | Monitoring & Logging        | ✅ Done |
-| 17    | Testing                     | ⬜ Todo |
-| 18    | Production Improvements     | ⬜ Todo |
+| 17    | Testing                     | ⏩ Skipped |
+| 18    | Production Improvements     | ✅ Done |
 
 > Update status: ⬜ Todo → 🔄 In Progress → ✅ Done
 
