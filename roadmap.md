@@ -22,7 +22,7 @@
 | 11    | Prompt Engineering          | ✅ Done |
 | 12    | Conversation Memory         | ✅ Done |
 | 13    | Source Citations            | ✅ Done |
-| 14    | Prompt Injection Protection | ⬜ Todo |
+| 14    | Prompt Injection Protection | ✅ Done |
 | 15    | Caching                     | ⬜ Todo |
 | 16    | Monitoring & Logging        | ⬜ Todo |
 | 17    | Testing                     | ⬜ Todo |
