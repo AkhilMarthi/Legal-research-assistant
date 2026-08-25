@@ -1,8 +1,17 @@
 import { Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { createHash } from 'crypto';
 
 export interface EmbeddingResponse {
   embedding: number[];
   dimensions: number;
+}
+
+export interface CacheStats {
+  size: number;
+  hits: number;
+  misses: number;
+  hitRatePercent: number;
+  estimatedMemorySaved: string;
 }
 
 @Injectable()
@@ -14,15 +23,34 @@ export class EmbeddingsService {
   private readonly embeddingModel =
     process.env.OLLAMA_EMBEDDING_MODEL ?? 'nomic-embed-text';
 
+  // In-Memory SHA-256 Embedding Cache (Phase 15)
+  private readonly cache = new Map<string, number[]>();
+  private cacheHits = 0;
+  private cacheMisses = 0;
+
   /**
-   * Generates a vector embedding for a single text string using Ollama's nomic-embed-text model.
+   * Generates a vector embedding with SHA-256 content caching.
    *
-   * @param text The plain text string (e.g. legal chunk or user query)
-   * @returns Promise<number[]> Array of 768 float values representing semantic coordinates
+   * @param text The plain text string
+   * @returns Promise<number[]> Array of 768 float values
    */
   async generateEmbedding(text: string): Promise<number[]> {
+    const hashKey = createHash('sha256').update(text).digest('hex');
+
+    // Phase 15: Cache Lookup
+    if (this.cache.has(hashKey)) {
+      this.cacheHits++;
+      const total = this.cacheHits + this.cacheMisses;
+      const hitRate = ((this.cacheHits / total) * 100).toFixed(1);
+      this.logger.log(
+        `[cache-hit] SHA256:${hashKey.substring(0, 8)} (0ms latency | hit rate: ${hitRate}%)`,
+      );
+      return this.cache.get(hashKey)!;
+    }
+
+    const startTime = Date.now();
     this.logger.log(
-      `[embedding] generating vector via ${this.embeddingModel} (text length: ${text.length} chars)`,
+      `[cache-miss] generating vector via ${this.embeddingModel} (text length: ${text.length} chars)`,
     );
 
     let response: Response;
@@ -57,18 +85,18 @@ export class EmbeddingsService {
       );
     }
 
+    const latency = Date.now() - startTime;
+    this.cacheMisses++;
+    this.cache.set(hashKey, data.embedding);
+
     this.logger.log(
-      `[embedding] generated ${data.embedding.length}-dimensional vector successfully`,
+      `[cache-store] cached ${data.embedding.length}D vector for SHA256:${hashKey.substring(0, 8)} (${latency}ms)`,
     );
     return data.embedding;
   }
 
   /**
-   * Generates vector embeddings for an array of text chunks using a parallel worker pool.
-   *
-   * @param texts Array of string chunks
-   * @param concurrency Number of parallel requests to Ollama (default 5)
-   * @returns Promise<number[][]> Array of 768-dimensional float arrays
+   * Generates vector embeddings for an array of text chunks using parallel worker pool & cache.
    */
   async generateBatchEmbeddings(texts: string[], concurrency = 5): Promise<number[][]> {
     this.logger.log(
@@ -93,6 +121,32 @@ export class EmbeddingsService {
     await Promise.all(workers);
 
     return results;
+  }
+
+  /**
+   * Returns cache metrics (size, hits, misses, hit rate).
+   */
+  getCacheStats(): CacheStats {
+    const total = this.cacheHits + this.cacheMisses;
+    const hitRatePercent = total > 0 ? Number(((this.cacheHits / total) * 100).toFixed(1)) : 0;
+    const estimatedMemoryKB = (this.cache.size * 768 * 4) / 1024; // 768 floats (4 bytes each)
+
+    return {
+      size: this.cache.size,
+      hits: this.cacheHits,
+      misses: this.cacheMisses,
+      hitRatePercent,
+      estimatedMemorySaved: `${estimatedMemoryKB.toFixed(1)} KB`,
+    };
+  }
+
+  /**
+   * Invalidates embedding cache.
+   */
+  clearCache(): void {
+    const prevSize = this.cache.size;
+    this.cache.clear();
+    this.logger.log(`[cache-cleared] purged ${prevSize} cached embedding vectors`);
   }
 }
 

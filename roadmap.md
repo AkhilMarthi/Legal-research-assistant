@@ -23,7 +23,7 @@
 | 12    | Conversation Memory         | ✅ Done |
 | 13    | Source Citations            | ✅ Done |
 | 14    | Prompt Injection Protection | ✅ Done |
-| 15    | Caching                     | ⬜ Todo |
+| 15    | Caching                     | ✅ Done |
 | 16    | Monitoring & Logging        | ⬜ Todo |
 | 17    | Testing                     | ⬜ Todo |
 | 18    | Production Improvements     | ⬜ Todo |

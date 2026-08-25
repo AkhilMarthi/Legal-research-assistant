@@ -1,4 +1,4 @@
-import { Controller, Post, Body, BadRequestException } from '@nestjs/common';
+import { Controller, Post, Body, BadRequestException, Get, Delete } from '@nestjs/common';
 import { EmbeddingsService } from './embeddings.service';
 
 @Controller('embeddings')
@@ -20,5 +20,16 @@ export class EmbeddingsController {
       sampleVector: vector.slice(0, 5),
       fullVector: vector,
     };
+  }
+
+  @Get('cache/stats')
+  getCacheStats() {
+    return { success: true, stats: this.embeddingsService.getCacheStats() };
+  }
+
+  @Delete('cache')
+  clearCache() {
+    this.embeddingsService.clearCache();
+    return { success: true, message: 'Embedding cache cleared successfully.' };
   }
 }

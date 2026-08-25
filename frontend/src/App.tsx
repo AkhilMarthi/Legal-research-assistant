@@ -285,7 +285,7 @@ export default function App() {
           <div className="navbar-logo">⚖️</div>
           <div>
             <span className="navbar-title">Legal Research Assistant</span>
-            <span className="navbar-phase">Phase 14 · Prompt Injection Protection</span>
+            <span className="navbar-phase">Phase 15 · Caching & Optimization</span>
           </div>
 
           <button
