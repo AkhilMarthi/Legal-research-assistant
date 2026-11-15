@@ -344,16 +344,7 @@ export default function App() {
         <div className="navbar-status">
           <button
             onClick={handleClearHistory}
-            style={{
-              background: 'rgba(239, 68, 68, 0.1)',
-              border: '1px solid rgba(239, 68, 68, 0.3)',
-              color: '#f87171',
-              borderRadius: 6,
-              padding: '4px 10px',
-              fontSize: 12,
-              cursor: 'pointer',
-              marginRight: 12,
-            }}
+            className="btn-clear-session"
             title="Clear Chat Session Memory"
           >
             🧹 Clear Session
