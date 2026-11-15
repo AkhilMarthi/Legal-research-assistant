@@ -153,27 +153,47 @@ export class VectorStoreService implements OnModuleInit {
         }
       : undefined;
 
+    // Fetch a larger candidate pool to deduplicate identical chunks from previous re-uploads
     const points = await this.qdrantClient.search(this.collectionName, {
       vector: queryVector,
-      limit,
+      limit: Math.max(limit * 3, 12),
       filter,
       with_payload: true,
     });
 
-    this.logger.log(`[qdrant-search] Qdrant returned ${points.length} matching points`);
+    const uniqueResults: SearchResult[] = [];
+    const seenTexts = new Set<string>();
 
-    return points.map((p) => {
+    for (const p of points) {
       const payload = (p.payload as Record<string, any>) ?? {};
-      return {
+      const rawText = (payload.text as string) || '';
+      // Normalizing the first 80 characters of text to filter identical/duplicate excerpts
+      const textKey = rawText.trim().slice(0, 80);
+      if (seenTexts.has(textKey)) {
+        continue;
+      }
+      seenTexts.add(textKey);
+
+      uniqueResults.push({
         chunkId: (payload.chunkId as string) || String(p.id),
         documentId: (payload.documentId as string) || '',
         filename: (payload.filename as string) || '',
-        text: (payload.text as string) || '',
+        text: rawText,
         chunkIndex: (payload.chunkIndex as number) ?? 0,
         totalChunks: (payload.totalChunks as number) ?? 0,
         score: p.score,
-      };
-    });
+      });
+
+      if (uniqueResults.length >= limit) {
+        break;
+      }
+    }
+
+    this.logger.log(
+      `[qdrant-search] Qdrant matched ${points.length} points, deduplicated to ${uniqueResults.length} unique chunks`,
+    );
+
+    return uniqueResults;
   }
 
   /**

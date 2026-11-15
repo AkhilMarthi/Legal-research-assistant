@@ -1,5 +1,6 @@
 import { Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { randomUUID } from 'crypto';
+import { existsSync, unlinkSync } from 'fs';
 import { extname } from 'path';
 import { EmbeddingsService } from '../embeddings/embeddings.service';
 import { VectorStoreService } from '../vector-store/vector-store.service';
@@ -52,6 +53,26 @@ export class DocumentsService {
    * Register newly uploaded file & trigger background parsing, chunking, embedding, and indexing.
    */
   create(file: any): DocumentMeta {
+    // Check if a document with the exact same originalName was already uploaded
+    const existing = Array.from(this.documents.values()).find(
+      (d) => d.originalName === file.originalname,
+    );
+
+    if (existing) {
+      this.logger.log(
+        `[document-upload] Duplicate file "${file.originalname}" detected (status: "${existing.status}"). Skipping further processing.`,
+      );
+      // Clean up the temporary uploaded duplicate file from disk
+      try {
+        if (file.path && existsSync(file.path)) {
+          unlinkSync(file.path);
+        }
+      } catch (err) {
+        this.logger.warn(`Could not clean up duplicate temp file ${file.path}: ${err}`);
+      }
+      return existing;
+    }
+
     const docId = randomUUID();
     const docMeta: DocumentMeta = {
       id: docId,

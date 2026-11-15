@@ -1,6 +1,6 @@
 import { RecursiveCharacterTextSplitter } from '@langchain/textsplitters';
 import { Injectable, Logger } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { createHash, randomUUID } from 'crypto';
 
 export interface DocumentChunk {
   id: string;
@@ -14,6 +14,18 @@ export interface DocumentChunk {
     chunkIndex: number;
     totalChunks: number;
   };
+}
+
+/**
+ * Deterministically derives an RFC 4122 compliant UUID from filename + chunkIndex.
+ * Ensures re-uploading the same file updates/overwrites existing Qdrant points
+ * rather than creating duplicate vector points.
+ */
+function generateDeterministicChunkId(originalName: string, chunkIndex: number): string {
+  const hash = createHash('md5')
+    .update(`${originalName}::chunk_${chunkIndex}`)
+    .digest('hex');
+  return `${hash.slice(0, 8)}-${hash.slice(8, 12)}-${hash.slice(12, 16)}-${hash.slice(16, 20)}-${hash.slice(20, 32)}`;
 }
 
 @Injectable()
@@ -58,7 +70,7 @@ export class ChunkingService {
     const totalChunks = rawChunks.length;
 
     const chunks: DocumentChunk[] = rawChunks.map((content, index) => ({
-      id: randomUUID(),
+      id: generateDeterministicChunkId(originalName, index),
       documentId,
       chunkIndex: index,
       content: content.trim(),
