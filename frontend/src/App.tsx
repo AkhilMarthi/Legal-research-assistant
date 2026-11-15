@@ -140,8 +140,9 @@ export default function App() {
     try {
       const res = await fetch('/api/documents')
       if (res.ok) {
-        const data = (await res.json()) as { documents: DocumentMeta[] }
-        setDocuments(data.documents || [])
+        const data = await res.json()
+        const docs = Array.isArray(data) ? data : (data.documents || [])
+        setDocuments(docs)
       }
     } catch (err) {
       console.error('Failed to fetch documents:', err)
