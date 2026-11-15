@@ -32,6 +32,7 @@ interface DocumentMeta {
   uploadedAt: string
   pageCount?: number
   characterCount?: number
+  chunkCount?: number
   error?: string
 }
 
@@ -62,12 +63,35 @@ export default function App() {
   const [documents, setDocuments] = useState<DocumentMeta[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(true)
   const [uploading, setUploading] = useState(false)
+  const [uploadProgress, setUploadProgress] = useState<{ filename: string; percent: number; size: number } | null>(null)
   const [dragActive, setDragActive] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
 
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
+
+  // Helper for processing status stage % and labels
+  const getStatusProgress = (status: DocumentMeta['status']): { percent: number; label: string; color: string } => {
+    switch (status) {
+      case 'uploaded':
+        return { percent: 15, label: 'Uploaded to server', color: '#6366f1' }
+      case 'parsing':
+        return { percent: 35, label: 'Parsing PDF text...', color: '#a855f7' }
+      case 'parsed':
+        return { percent: 50, label: 'Text extracted', color: '#06b6d4' }
+      case 'chunked':
+        return { percent: 70, label: 'Semantic chunking...', color: '#3b82f6' }
+      case 'embedding':
+        return { percent: 85, label: 'Generating 768D embeddings...', color: '#eab308' }
+      case 'indexed':
+        return { percent: 100, label: 'Indexed in Qdrant', color: '#22c55e' }
+      case 'failed':
+        return { percent: 100, label: 'Processing failed', color: '#ef4444' }
+      default:
+        return { percent: 0, label: 'Pending', color: '#64748b' }
+    }
+  }
 
   // Fetch health check & documents on mount
   useEffect(() => {
@@ -81,17 +105,17 @@ export default function App() {
     fetchDocuments()
   }, [])
 
-  // Auto-poll documents list if any document is currently in 'uploaded' or 'parsing' state
+  // Auto-poll documents list while any document is in non-terminal state
   useEffect(() => {
     const hasPendingDocs = documents.some(
-      (doc) => doc.status === 'uploaded' || doc.status === 'parsing',
+      (doc) => doc.status !== 'indexed' && doc.status !== 'failed',
     )
 
     if (!hasPendingDocs) return
 
     const interval = setInterval(() => {
       fetchDocuments()
-    }, 2000)
+    }, 1000)
 
     return () => clearInterval(interval)
   }, [documents])
@@ -124,7 +148,7 @@ export default function App() {
     }
   }
 
-  const handleFileUpload = async (files: FileList | null) => {
+  const handleFileUpload = (files: FileList | null) => {
     if (!files || files.length === 0) return
     const file = files[0]
 
@@ -138,25 +162,43 @@ export default function App() {
     formData.append('file', file)
 
     setUploading(true)
-    try {
-      const res = await fetch('/api/documents/upload', {
-        method: 'POST',
-        body: formData,
-      })
+    setUploadProgress({ filename: file.name, percent: 0, size: file.size })
 
-      if (!res.ok) {
-        const errData = await res.json()
-        alert(errData.message || 'Upload failed.')
-      } else {
-        await fetchDocuments()
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', '/api/documents/upload', true)
+
+    // Real-time network upload progress
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) {
+        const percent = Math.round((event.loaded / event.total) * 100)
+        setUploadProgress({ filename: file.name, percent, size: file.size })
       }
-    } catch (err) {
-      console.error('File upload error:', err)
-      alert('Error uploading document.')
-    } finally {
-      setUploading(false)
-      if (fileInputRef.current) fileInputRef.current.value = ''
     }
+
+    xhr.onload = async () => {
+      setUploading(false)
+      setUploadProgress(null)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      if (xhr.status >= 200 && xhr.status < 300) {
+        await fetchDocuments()
+      } else {
+        try {
+          const errData = JSON.parse(xhr.responseText)
+          alert(errData.message || 'Upload failed.')
+        } catch {
+          alert('Upload failed with status ' + xhr.status)
+        }
+      }
+    }
+
+    xhr.onerror = () => {
+      setUploading(false)
+      setUploadProgress(null)
+      if (fileInputRef.current) fileInputRef.current.value = ''
+      alert('Network error occurred during file upload.')
+    }
+
+    xhr.send(formData)
   }
 
   const handleDeleteDocument = async (id: string) => {
@@ -374,6 +416,28 @@ export default function App() {
               </div>
             </div>
 
+            {/* Upload Progress Bar (Network upload stage) */}
+            {uploadProgress && (
+              <div className="upload-progress-card">
+                <div className="upload-progress-header">
+                  <span className="upload-progress-title" title={uploadProgress.filename}>
+                    📄 {uploadProgress.filename}
+                  </span>
+                  <span className="upload-progress-percent">{uploadProgress.percent}%</span>
+                </div>
+                <div className="progress-track">
+                  <div
+                    className="progress-fill"
+                    style={{ width: `${uploadProgress.percent}%` }}
+                  />
+                </div>
+                <div style={{ fontSize: 10.5, color: 'var(--text-3)', display: 'flex', justifyContent: 'space-between' }}>
+                  <span>Uploading to server...</span>
+                  <span>{formatFileSize(uploadProgress.size)}</span>
+                </div>
+              </div>
+            )}
+
             {/* Document List */}
             <div className="doc-list">
               {documents.length === 0 ? (
@@ -381,32 +445,69 @@ export default function App() {
                   No documents uploaded yet.
                 </p>
               ) : (
-                documents.map((doc) => (
-                  <div key={doc.id} className="doc-card">
-                    <div className="doc-info">
-                      <div className="doc-name" title={doc.originalName}>
-                        {doc.originalName}
-                      </div>
-                      <div className="doc-meta">
-                        <span>{formatFileSize(doc.size)}</span>
-                        <span>·</span>
-                        <span className={`doc-status-badge ${doc.status}`}>
-                          {doc.status}
-                        </span>
-                        {doc.pageCount && doc.pageCount > 1 && (
-                          <span>({doc.pageCount} pgs)</span>
+                documents.map((doc) => {
+                  const statusInfo = getStatusProgress(doc.status)
+                  const isProcessing = doc.status !== 'indexed' && doc.status !== 'failed'
+
+                  return (
+                    <div key={doc.id} className="doc-card">
+                      <div className="doc-info" style={{ width: '100%' }}>
+                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 8 }}>
+                          <div className="doc-name" title={doc.originalName} style={{ flex: 1 }}>
+                            {doc.originalName}
+                          </div>
+                          <button
+                            className="btn-delete-doc"
+                            onClick={() => handleDeleteDocument(doc.id)}
+                            title="Delete document"
+                          >
+                            🗑️
+                          </button>
+                        </div>
+
+                        <div className="doc-meta">
+                          <span>{formatFileSize(doc.size)}</span>
+                          <span>·</span>
+                          <span className={`doc-status-badge ${doc.status}`}>
+                            {doc.status === 'indexed' ? '✓ INDEXED' : doc.status}
+                          </span>
+                          {doc.pageCount && doc.pageCount > 1 && (
+                            <span>({doc.pageCount} pgs)</span>
+                          )}
+                          {doc.chunkCount && doc.chunkCount > 0 && (
+                            <span>({doc.chunkCount} chunks)</span>
+                          )}
+                        </div>
+
+                        {/* Processing Pipeline Progress Bar */}
+                        {isProcessing && (
+                          <div className="doc-card-progress">
+                            <div className="doc-progress-label">
+                              <span>{statusInfo.label}</span>
+                              <span style={{ color: statusInfo.color }}>{statusInfo.percent}%</span>
+                            </div>
+                            <div className="progress-track">
+                              <div
+                                className="progress-fill processing"
+                                style={{
+                                  width: `${statusInfo.percent}%`,
+                                  background: statusInfo.color,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Failed error display */}
+                        {doc.status === 'failed' && doc.error && (
+                          <div style={{ fontSize: 11, color: '#f87171', marginTop: 4 }}>
+                            ⚠️ {doc.error}
+                          </div>
                         )}
                       </div>
                     </div>
-                    <button
-                      className="btn-delete-doc"
-                      onClick={() => handleDeleteDocument(doc.id)}
-                      title="Delete document"
-                    >
-                      🗑️
-                    </button>
-                  </div>
-                ))
+                  )
+                })
               )}
             </div>
           </div>
