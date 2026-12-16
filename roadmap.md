@@ -1,7 +1,7 @@
 # Legal Research Assistant — Full Project Roadmap
 
-> **Stack:** NestJS · React · TypeScript · Ollama · Qdrant · LangChain JS · Docker
-> **Timeline:** 2–3 weeks | **18 Phases** | 100% local, no paid APIs
+> **Stack:** Python (FastAPI · Pydantic · asyncio) / NestJS · React · TypeScript · Ollama · Qdrant · Docker
+> **Timeline:** Phases 1–18 (Core RAG) + Phases 19–24 (Quality, Accuracy, Smart Guardrails & Evaluation) | 100% local, no paid APIs
 
 ---
 
@@ -27,6 +27,12 @@
 | 16    | Monitoring & Logging        | ✅ Done |
 | 17    | Testing                     | ⏩ Skipped |
 | 18    | Production Improvements     | ✅ Done |
+| 19    | Legal-Aware Parsing & Page Citations | ⬜ Todo |
+| 20    | Hybrid Search & Cross-Encoder Reranking | ⬜ Todo |
+| 21    | Query Rewriting & Context Expansion | ⬜ Todo |
+| 22    | Smart Guardrails (Input, PDF & Output) | ⬜ Todo |
+| 23    | Automated RAG Evaluation Suite (`evals/`) | ⬜ Todo |
+| 24    | Prompt & Model Tuning Loop  | ⬜ Todo |
 
 > Update status: ⬜ Todo → 🔄 In Progress → ✅ Done
 
@@ -1348,9 +1354,166 @@ Harden the application with features expected in a production-grade deployment: 
 
 ---
 
+## Phase 19 — Legal-Aware Parsing & Page-Level Citations
+
+### Goal
+Replace flat whole-document text extraction with page-preserving, structure-aware parsing and OCR fallback so every retrieved legal chunk carries accurate `pageNumber` and section metadata.
+
+### Concepts
+- **Page-boundary preservation** — `PdfParser` currently joins all pages into one flat string, discarding page numbers needed for verifiable legal citations.
+- **OCR fallback** — scanned court orders and contracts contain images rather than selectable text; pages below a character threshold trigger local OCR automatically.
+- **Legal structure chunking** — chunking respects `Section`, `Clause`, `Article`, and numbered heading boundaries instead of splitting blindly mid-provision.
+
+### Files to Update (`python-backend`)
+```
+python-backend/app/
+├── parsers/pdf_parser.py          ← return per-page blocks + OCR fallback
+├── services/chunking_service.py   ← preserve pageNumber & sectionHeading
+├── services/vector_service.py     ← store pageNumber & sectionHeading in Qdrant payload
+├── services/chat_service.py       ← include pageNumber in emitted Citation events
+└── schemas/
+    ├── documents.py               ← add pageNumber / sectionHeading to ChunkMetadata
+    ├── vector_store.py            ← add pageNumber / sectionHeading to SearchResult
+    └── chat.py                    ← expose pageNumber in Citation schema
+```
+
+### Completion Checklist
+- [ ] `PdfParser` returns per-page extracted text (`page_number`, `text`) instead of flattening pages
+- [ ] OCR fallback (e.g., `pytesseract` or `RapidOCR`) triggers automatically on low-text/scanned pages
+- [ ] `ChunkingService` respects legal heading/clause separators and propagates `pageNumber` + `sectionHeading`
+- [ ] `VectorStoreService` stores `pageNumber` and `sectionHeading` in Qdrant point payloads
+- [ ] SSE `citations` event and prompt context blocks display exact source page numbers (e.g., `contract.pdf • Page 4`)
+
+---
+
+## Phase 20 — Hybrid Search (Dense + BM25) & Cross-Encoder Reranking
+
+### Goal
+Eliminate missed exact statutory citations and low-confidence noise by combining dense semantic embeddings with sparse keyword/BM25 search (RRF fusion), cross-encoder reranking, and a minimum confidence gate.
+
+### Concepts
+- **Hybrid Search (Dense + Sparse/BM25)** — dense vectors (`nomic-embed-text`) capture meaning, while BM25 matches exact section numbers (`"Section 138"`), case citations, dates, and party names.
+- **Reciprocal Rank Fusion (RRF)** — merges dense and sparse ranked lists into a unified candidate pool (`top_20`).
+- **Two-Stage Cross-Encoder Reranking** — rescores the top ~20 candidates jointly against the user query and keeps only the best `4–5` chunks.
+- **Minimum Score Gate (`rag_min_score`)** — filters out irrelevant chunks before they pollute `<legal_context>`.
+
+### Files to Update (`python-backend`)
+```
+python-backend/app/
+├── core/config.py                 ← add rag_candidate_k, rag_top_k, rag_min_score, reranker settings
+├── services/vector_service.py     ← dense + sparse/BM25 hybrid query with RRF fusion
+└── services/reranker_service.py   ← local cross-encoder reranker + score threshold filter
+```
+
+### Completion Checklist
+- [ ] Qdrant collection configured for named dense + sparse vectors (or hybrid BM25 + cosine fusion)
+- [ ] Upsert pipeline indexes both dense embeddings and sparse/BM25 tokens per chunk
+- [ ] Search fetches `top_20` candidates and reranks down to `top_4–5` via local cross-encoder (e.g., `bge-reranker-base`)
+- [ ] Chunks below `rag_min_score` are filtered out prior to prompt construction
+- [ ] Exact statute/clause number queries consistently surface target clauses in Top 3
+
+---
+
+## Phase 21 — Conversational Query Rewriting & Context Expansion
+
+### Goal
+Ensure multi-turn follow-up questions resolve pronouns/references accurately before embedding search, and expand retrieved chunks with neighboring context so legal provisos/exceptions are never truncated.
+
+### Concepts
+- **Query Contextualization** — rewrites follow-ups like *"What is the penalty for breaking it?"* using `past_history` into standalone search queries before vector lookup.
+- **Neighbor / Window Expansion** — optionally pulls adjacent chunks (`chunkIndex - 1`, `chunkIndex + 1`) from the same document when a hit scores above a threshold, capturing exceptions (`"Provided that..."`) immediately following a clause.
+
+### Files to Update (`python-backend`)
+```
+python-backend/app/
+├── services/chat_service.py       ← rewrite follow-up query when past_history exists
+└── services/vector_service.py     ← helper to fetch neighboring chunks by documentId + chunkIndex
+```
+
+### Completion Checklist
+- [ ] Standalone query rewriter runs only when `session_id` has non-empty `past_history`
+- [ ] Rewritten query is logged alongside original query for debugging retrieval misses
+- [ ] Adjacent chunk window expansion (`N-1`, `N+1`) merges overlapping text cleanly without duplicates
+- [ ] Multi-turn legal Q&A preserves context without breaking citation accuracy
+
+---
+
+## Phase 22 — Smart Guardrails (Input, Indirect PDF & Output Verification)
+
+### Goal
+Upgrade `PromptGuardService` from static English regexes on user input into a multi-layered defense covering obfuscated attacks, indirect PDF-embedded injections, sanitized conversation history, low-evidence refusal, and output citation grounding.
+
+### Concepts
+- **Unicode & Obfuscation Normalization** — strip zero-width characters, normalize Unicode homoglyphs (NFKC), and collapse obfuscated spacing before pattern/classifier scanning.
+- **Indirect Prompt Injection Defense** — PDFs uploaded by external parties can contain hidden commands; retrieved chunks must be scanned and suspicious directives neutralized before entering `<legal_context>`.
+- **History Sanitization** — `past_history` turns stored in `MemoryService` must be sanitized before replay so earlier bypass attempts cannot leak raw tags into later turns.
+- **Deterministic Low-Evidence Abstention & Citation Verification** — if zero chunks pass `rag_min_score`, return `"Based on the provided document context, there is insufficient information..."` immediately without invoking `llama3.2`; verify emitted citations match retrieved chunk IDs/filenames.
+
+### Files to Update (`python-backend`)
+```
+python-backend/app/
+├── services/prompt_guard_service.py ← NFKC normalization, generalized tag neutralization, PDF chunk scanner, output grounding check
+└── services/chat_service.py         ← sanitize past_history, short-circuit low-evidence queries, verify citations
+```
+
+### Completion Checklist
+- [ ] Input normalization handles zero-width chars, NFKC homoglyphs, and multi-whitespace bypasses
+- [ ] `sanitize_for_prompt` neutralizes any role/instruction XML tags or markdown fence spoofing (not just 4 fixed tags)
+- [ ] Retrieved PDF chunks are scanned/flagged for indirect prompt injection instructions
+- [ ] `past_history` messages are sanitized before building the `messages` array in `prepare_rag_stream`
+- [ ] Zero-evidence queries short-circuit deterministically instead of risking LLM hallucination
+- [ ] Output check verifies cited filenames/pages exist in the retrieved chunk set
+
+---
+
+## Phase 23 — Automated RAG Evaluation Suite (`evals/`)
+
+### Goal
+Build a repeatable golden dataset and evaluation runner to measure retrieval recall, faithfulness/hallucination rate, abstention accuracy, and prompt-injection resistance across every code or prompt change.
+
+### Concepts
+- **Golden Legal Dataset** — curated Q&A test cases covering: exact clause lookups, multi-turn follow-ups, unanswerable/out-of-scope questions (must abstain), and red-team prompt injections (direct + PDF-embedded).
+- **Retrieval Metrics** — `Context Recall@K`, `Hit Rate@K`, `MRR` (did Qdrant + reranker return the expected `filename` and `pageNumber`?).
+- **Generation Metrics** — `Faithfulness / Groundedness`, `Answer Relevance`, `Citation Accuracy`, and `Abstention Accuracy` (using RAGAS/DeepEval or local Ollama judge).
+- **Baseline Scorecard** — saved JSON/Markdown benchmark reports per run so improvements/regressions are tracked objectively.
+
+### Folder Structure Additions (`python-backend`)
+```
+python-backend/tests/evals/
+├── dataset.json                   ← golden Q&A + negative + adversarial test cases
+├── run_eval.py                    ← async benchmark runner (retrieval + generation + security)
+└── reports/                       ← saved JSON/Markdown scorecards per run
+```
+
+### Completion Checklist
+- [ ] `dataset.json` created with at least 30 test cases (clause lookup, follow-ups, abstentions, adversarial injections)
+- [ ] Retrieval eval computes `Hit Rate@K`, `Context Recall@K`, and `MRR` against expected doc/page targets
+- [ ] Generation eval scores `Faithfulness`, `Citation Accuracy`, and `Abstention Accuracy`
+- [ ] Red-team security suite verifies 100% block/neutralization on direct and indirect PDF injections
+- [ ] Baseline scorecard recorded before Phase 19–22 tuning
+
+---
+
+## Phase 24 — Prompt & Model Tuning Loop
+
+### Goal
+Use Phase 23 eval scorecards to systematically tune chunking parameters, retrieval thresholds, prompt templates, and local models for maximum factual accuracy and minimum latency.
+
+### Experiments to Benchmark
+- **Chunking:** compare `chunk_size` / `chunk_overlap` (`500/100` vs `800/150` vs `1200/200`) on `Context Recall@K`.
+- **Retrieval:** tune `rag_candidate_k` (`15` vs `20` vs `30`), hybrid weightings, and `rag_min_score`.
+- **Models:** compare embedding models (`nomic-embed-text` vs `bge-m3`) and local LLMs (`llama3.2` vs `qwen2.5` / `mistral`) on Faithfulness and TTFT.
+
+### Completion Checklist
+- [ ] Parameter sweep script benchmarks chunk sizes, `top_k`, and score thresholds against `dataset.json`
+- [ ] Prompt wording refinements tested with before/after Faithfulness & Abstention scores
+- [ ] Final optimal `.env` defaults documented in `python-backend/README.md`
+
+---
+
 ## Final Knowledge Checklist
 
-By the end of Phase 18, you should confidently explain all of these:
+By the end of Phase 24, you should confidently explain all of these:
 
 - [ ] What an LLM is and how it generates text (tokens, temperature, context window)
 - [ ] What embeddings are and how they capture semantic meaning
@@ -1366,7 +1529,10 @@ By the end of Phase 18, you should confidently explain all of these:
 - [ ] How caching reduces AI latency and compute cost
 - [ ] How to monitor and log an AI application (structured logs, metrics, traces)
 - [ ] How to design a RAG system in a Senior SWE system design interview
+- [ ] Why hybrid search (BM25 + dense) and cross-encoder reranking beat dense-only search for legal citations
+- [ ] How to defend against indirect prompt injections embedded inside uploaded PDFs
+- [ ] How to evaluate RAG systems objectively (Recall@K, MRR, Faithfulness, Citation & Abstention Accuracy)
 
 ---
 
-*Last updated: Not started — Phase 1 is next*
+*Last updated: Phase 1–18 complete (testing skipped); Phases 19–24 added for Quality, Accuracy, Smart Guardrails & Evaluation*
