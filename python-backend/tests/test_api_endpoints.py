@@ -42,6 +42,8 @@ def _build_test_app(tmp_path: Path):
                         "text": "Force majeure excuses non-performance due to extraordinary events.",
                         "chunkIndex": 0,
                         "totalChunks": 1,
+                        "pageNumber": 2,
+                        "sectionHeading": "Clause 4: Force Majeure",
                     },
                 )
             ]
@@ -194,6 +196,8 @@ async def test_chat_rag_stream_citations_and_session_memory(
         assert "citations" in first_payload
         assert first_payload["citations"][0]["filename"] == "contract.txt"
         assert first_payload["citations"][0]["score"] == 88.0
+        assert first_payload["citations"][0]["pageNumber"] == 2
+        assert first_payload["citations"][0]["sectionHeading"] == "Clause 4: Force Majeure"
 
         assert lines[1] == 'data: {"token": "Force "}'
         assert lines[2] == 'data: {"token": "majeure."}'

@@ -113,12 +113,16 @@ class DocumentsService:
                 result.text[:300] + ("..." if len(result.text) > 300 else "")
             )
             doc.pageCount = result.page_count
+            doc.ocrPagesCount = result.ocr_pages_count
             doc.characterCount = len(result.text)
             doc.status = "parsed"
             self._documents[doc_id] = doc
 
             chunks = await self._chunking_service.chunk_text(
-                doc.id, doc.originalName, result.text
+                doc.id,
+                doc.originalName,
+                result.text,
+                pages=result.pages or None,
             )
             doc.chunkCount = len(chunks)
             doc.status = "chunked"

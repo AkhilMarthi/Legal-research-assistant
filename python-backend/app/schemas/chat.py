@@ -23,6 +23,8 @@ class Citation(BaseModel):
     score: float
     text: str
     chunkIndex: int
+    pageNumber: Optional[int] = None
+    sectionHeading: Optional[str] = None
 
 
 class SessionInfo(BaseModel):

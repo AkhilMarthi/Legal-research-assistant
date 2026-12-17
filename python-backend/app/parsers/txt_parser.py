@@ -1,7 +1,7 @@
 import asyncio
 import logging
 
-from app.parsers.pdf_parser import ParsedDocumentResult
+from app.parsers.pdf_parser import ParsedDocumentResult, ParsedPage
 
 logger = logging.getLogger(__name__)
 
@@ -17,4 +17,9 @@ class TxtParser:
         with open(file_path, "r", encoding="utf-8") as f:
             text = f.read()
 
-        return ParsedDocumentResult(text=text.strip(), page_count=1)
+        cleaned = text.strip()
+        return ParsedDocumentResult(
+            text=cleaned,
+            page_count=1,
+            pages=[ParsedPage(page_number=1, text=cleaned)],
+        )

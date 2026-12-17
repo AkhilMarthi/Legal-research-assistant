@@ -18,14 +18,16 @@ class ChunkMetadata(BaseModel):
     originalName: str
     chunkIndex: int
     totalChunks: int
+    pageNumber: Optional[int] = None
+    sectionHeading: Optional[str] = None
 
 
 class DocumentChunk(BaseModel):
-    # id: str
-    # documentId: str
-    # chunkIndex: int
-    # content: str
-    # characterCount: int
+    id: str
+    documentId: str
+    chunkIndex: int
+    content: str
+    characterCount: int
     metadata: ChunkMetadata
 
 
@@ -41,6 +43,7 @@ class DocumentMeta(BaseModel):
     extractedText: Optional[str] = None
     previewText: Optional[str] = None
     pageCount: Optional[int] = None
+    ocrPagesCount: Optional[int] = None
     characterCount: Optional[int] = None
     chunkCount: Optional[int] = None
     error: Optional[str] = None

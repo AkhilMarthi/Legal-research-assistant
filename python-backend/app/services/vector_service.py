@@ -79,6 +79,8 @@ class VectorStoreService:
                     "chunkIndex": chunk.chunkIndex,
                     "totalChunks": chunk.metadata.totalChunks,
                     "characterCount": chunk.characterCount,
+                    "pageNumber": chunk.metadata.pageNumber,
+                    "sectionHeading": chunk.metadata.sectionHeading,
                 },
             )
             for idx, chunk in enumerate(chunks)
@@ -145,6 +147,11 @@ class VectorStoreService:
                 continue
             seen_texts.add(text_key)
 
+            raw_page = payload.get("pageNumber")
+            page_number = int(raw_page) if raw_page is not None else None
+            raw_section = payload.get("sectionHeading")
+            section_heading = str(raw_section) if raw_section else None
+
             unique_results.append(
                 SearchResult(
                     chunkId=str(payload.get("chunkId") or point.id),
@@ -154,6 +161,8 @@ class VectorStoreService:
                     chunkIndex=int(payload.get("chunkIndex") or 0),
                     totalChunks=int(payload.get("totalChunks") or 0),
                     score=float(point.score),
+                    pageNumber=page_number,
+                    sectionHeading=section_heading,
                 )
             )
             if len(unique_results) >= limit:

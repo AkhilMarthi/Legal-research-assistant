@@ -2,7 +2,7 @@ import asyncio
 import logging
 import re
 
-from app.parsers.pdf_parser import ParsedDocumentResult
+from app.parsers.pdf_parser import ParsedDocumentResult, ParsedPage
 
 logger = logging.getLogger(__name__)
 
@@ -24,4 +24,8 @@ class MarkdownParser:
         clean_text = re.sub(r"\[(.*?)\]\((.*?)\)", r"\1", clean_text)
         clean_text = clean_text.strip()
 
-        return ParsedDocumentResult(text=clean_text, page_count=1)
+        return ParsedDocumentResult(
+            text=clean_text,
+            page_count=1,
+            pages=[ParsedPage(page_number=1, text=clean_text)],
+        )

@@ -8,6 +8,8 @@ interface Citation {
   score: number
   text: string
   chunkIndex: number
+  pageNumber?: number
+  sectionHeading?: string
 }
 
 interface Message {
@@ -622,8 +624,12 @@ function MessageRow({ message }: { message: Message }) {
                       fontSize: 12,
                     }}
                   >
-                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, color: '#38bdf8' }}>
-                      <span>📄 {c.filename}</span>
+                    <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600, color: '#38bdf8', gap: 8, flexWrap: 'wrap' }}>
+                      <span>
+                        📄 {c.filename}
+                        {c.pageNumber != null ? ` • Page ${c.pageNumber}` : ''}
+                        {c.sectionHeading ? ` • ${c.sectionHeading}` : ''}
+                      </span>
                       <span style={{ color: '#4ade80' }}>{c.score}% match</span>
                     </div>
                     <div style={{ marginTop: 6, color: '#cbd5e1', fontSize: 11, fontStyle: 'italic', lineHeight: 1.45 }}>

@@ -27,7 +27,7 @@
 | 16    | Monitoring & Logging        | ✅ Done |
 | 17    | Testing                     | ⏩ Skipped |
 | 18    | Production Improvements     | ✅ Done |
-| 19    | Legal-Aware Parsing & Page Citations | ⬜ Todo |
+| 19    | Legal-Aware Parsing & Page Citations | ✅ Done |
 | 20    | Hybrid Search & Cross-Encoder Reranking | ⬜ Todo |
 | 21    | Query Rewriting & Context Expansion | ⬜ Todo |
 | 22    | Smart Guardrails (Input, PDF & Output) | ⬜ Todo |
@@ -1378,11 +1378,11 @@ python-backend/app/
 ```
 
 ### Completion Checklist
-- [ ] `PdfParser` returns per-page extracted text (`page_number`, `text`) instead of flattening pages
-- [ ] OCR fallback (e.g., `pytesseract` or `RapidOCR`) triggers automatically on low-text/scanned pages
-- [ ] `ChunkingService` respects legal heading/clause separators and propagates `pageNumber` + `sectionHeading`
-- [ ] `VectorStoreService` stores `pageNumber` and `sectionHeading` in Qdrant point payloads
-- [ ] SSE `citations` event and prompt context blocks display exact source page numbers (e.g., `contract.pdf • Page 4`)
+- [x] `PdfParser` returns per-page extracted text (`page_number`, `text`) instead of flattening pages
+- [x] OCR fallback (e.g., `pytesseract` or `RapidOCR`) triggers automatically on low-text/scanned pages
+- [x] `ChunkingService` respects legal heading/clause separators and propagates `pageNumber` + `sectionHeading`
+- [x] `VectorStoreService` stores `pageNumber` and `sectionHeading` in Qdrant point payloads
+- [x] SSE `citations` event and prompt context blocks display exact source page numbers (e.g., `contract.pdf • Page 4`)
 
 ---
 

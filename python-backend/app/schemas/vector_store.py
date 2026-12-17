@@ -17,6 +17,8 @@ class SearchResult(BaseModel):
     chunkIndex: int
     totalChunks: int
     score: float
+    pageNumber: Optional[int] = None
+    sectionHeading: Optional[str] = None
 
 
 class SearchResponse(BaseModel):

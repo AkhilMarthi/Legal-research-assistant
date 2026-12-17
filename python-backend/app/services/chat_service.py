@@ -90,11 +90,17 @@ class ChatService:
         )
 
         if search_results:
-            context_blocks = [
-                f"[Excerpt #{idx + 1} | File: {res.filename} | Match Confidence: {res.score * 100:.1f}%]:\n"
-                f"{self._prompt_guard_service.sanitize_for_prompt(res.text)}"
-                for idx, res in enumerate(search_results)
-            ]
+            context_blocks = []
+            for idx, res in enumerate(search_results):
+                meta_parts = [f"Excerpt #{idx + 1}", f"File: {res.filename}"]
+                if res.pageNumber is not None:
+                    meta_parts.append(f"Page: {res.pageNumber}")
+                if res.sectionHeading:
+                    meta_parts.append(f"Section: {res.sectionHeading}")
+                meta_parts.append(f"Match Confidence: {res.score * 100:.1f}%")
+                header = "[" + " | ".join(meta_parts) + "]:"
+                sanitized_text = self._prompt_guard_service.sanitize_for_prompt(res.text)
+                context_blocks.append(f"{header}\n{sanitized_text}")
             context_text = "\n\n---\n\n".join(context_blocks)
         else:
             context_text = "No relevant legal document context found in the vector database."
@@ -107,6 +113,8 @@ class ChatService:
                 score=round(res.score * 100, 1),
                 text=res.text,
                 chunkIndex=res.chunkIndex,
+                pageNumber=res.pageNumber,
+                sectionHeading=res.sectionHeading,
             ).model_dump()
             for res in search_results
         ]
@@ -125,7 +133,7 @@ class ChatService:
                 "RESPONSE FORMAT:\n"
                 "- **Direct Answer**: Concise, direct legal determination.\n"
                 "- **Relevant Legal Provisions**: Quote or summarize specific sections from the excerpts.\n"
-                "- **Citations & Sources**: State the source filename and context match confidence.\n\n"
+                "- **Citations & Sources**: State the source filename, page number, section (if provided), and context match confidence.\n\n"
                 f"<legal_context>\n{context_text}\n</legal_context>"
             ),
         )
