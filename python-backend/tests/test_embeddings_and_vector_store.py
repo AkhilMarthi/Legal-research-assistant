@@ -9,7 +9,7 @@ from app.schemas.vector_store import SearchResult
 from app.services.embedding_service import EmbeddingsService
 from app.services.reranker_service import RerankerService
 from app.services.sparse_encoder import build_sparse_vector, tokenize_legal_terms
-from app.services.vector_service import VectorStoreService
+from app.services.vector_service import VectorStoreService, merge_overlapping_texts
 
 
 @pytest.mark.asyncio
@@ -263,3 +263,50 @@ async def test_reranker_boosts_exact_legal_match_and_filters_noise() -> None:
     assert "c-noise" not in chunk_ids
     assert ranked[0].chunkId == "c-exact"
     assert ranked[0].score > ranked[1].score
+
+
+@pytest.mark.asyncio
+async def test_expand_context_window_merges_neighbors_without_duplicate_overlap() -> None:
+    overlap_a = "employer shall register the contract "
+    overlap_b = "within three months of signing."
+    chunk_0_text = f"Clause 1 preamble: {overlap_a}"
+    chunk_1_text = f"{overlap_a}with the Apprenticeship Adviser {overlap_b}"
+    chunk_2_text = f"{overlap_b} Provided that delay may be condoned."
+
+    assert merge_overlapping_texts(chunk_0_text, chunk_1_text) == (
+        "Clause 1 preamble: employer shall register the contract with the Apprenticeship Adviser within three months of signing."
+    )
+
+    service = VectorStoreService(Settings(CONTEXT_EXPANSION_WINDOW=1))
+    mock_client = MagicMock()
+    mock_client.scroll = AsyncMock(
+        return_value=(
+            [
+                SimpleNamespace(payload={"chunkIndex": 0, "text": chunk_0_text}),
+                SimpleNamespace(payload={"chunkIndex": 2, "text": chunk_2_text}),
+            ],
+            None,
+        )
+    )
+    service._client = mock_client
+
+    hit = SearchResult(
+        chunkId="c1",
+        documentId="doc-1",
+        filename="labour.pdf",
+        text=chunk_1_text,
+        chunkIndex=1,
+        totalChunks=3,
+        score=0.91,
+        pageNumber=31,
+        sectionHeading="Rule 6",
+    )
+
+    expanded = await service.expand_context_window([hit], window=1)
+    assert len(expanded) == 1
+    assert expanded[0].text == chunk_1_text
+    assert expanded[0].expandedText is not None
+    assert "Clause 1 preamble" in expanded[0].expandedText
+    assert "Provided that delay may be condoned." in expanded[0].expandedText
+    assert expanded[0].expandedText.count(overlap_a.strip()) == 1
+    assert expanded[0].expandedText.count(overlap_b.strip()) == 1

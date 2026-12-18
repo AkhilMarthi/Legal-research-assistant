@@ -15,6 +15,13 @@ export default defineConfig({
         // are forwarded to the browser immediately as they arrive,
         // not batched and sent all at once at the end.
         configure: (proxy) => {
+          proxy.on('proxyReq', (proxyReq, _req, res) => {
+            res.on('close', () => {
+              if (!res.writableFinished && !proxyReq.destroyed) {
+                proxyReq.destroy();
+              }
+            });
+          });
           proxy.on('proxyRes', (proxyRes) => {
             if (proxyRes.headers['content-type']?.includes('text/event-stream')) {
               proxyRes.headers['cache-control'] = 'no-cache';

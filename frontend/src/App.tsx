@@ -72,6 +72,7 @@ export default function App() {
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const textareaRef = useRef<HTMLTextAreaElement>(null)
   const eventSourceRef = useRef<EventSource | null>(null)
+  const activeRequestIdRef = useRef<string | null>(null)
 
   // Helper for processing status stage % and labels
   const getStatusProgress = (status: DocumentMeta['status']): { percent: number; label: string; color: string } => {
@@ -223,11 +224,61 @@ export default function App() {
     el.style.height = Math.min(el.scrollHeight, 140) + 'px'
   }
 
+  const stopStreaming = () => {
+    const reqId = activeRequestIdRef.current
+    activeRequestIdRef.current = null
+
+    if (eventSourceRef.current) {
+      eventSourceRef.current.close()
+      eventSourceRef.current = null
+    }
+
+    if (reqId) {
+      fetch(`/api/chat/cancel/${encodeURIComponent(reqId)}`, {
+        method: 'POST',
+      }).catch(() => {})
+    }
+
+    setMessages((prev) =>
+      prev.map((m, i) =>
+        i === prev.length - 1 && m.role === 'assistant'
+          ? {
+              ...m,
+              content: m.content ? `${m.content}\n\n⏹️ *(Stopped)*` : '⏹️ Request cancelled.',
+              streaming: false,
+            }
+          : m,
+      ),
+    )
+    setLoading(false)
+  }
+
+  useEffect(() => {
+    return () => {
+      eventSourceRef.current?.close()
+    }
+  }, [])
+
+  useEffect(() => {
+    if (!loading) return
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        stopStreaming()
+      }
+    }
+    window.addEventListener('keydown', onEsc)
+    return () => window.removeEventListener('keydown', onEsc)
+  }, [loading])
+
   const sendMessage = async (text?: string) => {
     const content = (text ?? input).trim()
     if (!content || loading) return
 
     eventSourceRef.current?.close()
+
+    const requestId = `req-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`
+    activeRequestIdRef.current = requestId
 
     setMessages((prev) => [
       ...prev,
@@ -238,7 +289,7 @@ export default function App() {
     if (textareaRef.current) textareaRef.current.style.height = 'auto'
     setLoading(true)
 
-    const url = `/api/chat/rag/stream?message=${encodeURIComponent(content)}&sessionId=${encodeURIComponent(sessionId)}`
+    const url = `/api/chat/rag/stream?message=${encodeURIComponent(content)}&sessionId=${encodeURIComponent(sessionId)}&requestId=${encodeURIComponent(requestId)}`
 
     const es = new EventSource(url)
     eventSourceRef.current = es
@@ -252,6 +303,7 @@ export default function App() {
         )
         es.close()
         eventSourceRef.current = null
+        activeRequestIdRef.current = null
         setLoading(false)
         return
       }
@@ -294,6 +346,7 @@ export default function App() {
     }
 
     es.onerror = () => {
+      if (activeRequestIdRef.current === null) return
       setMessages((prev) =>
         prev.map((m, i) =>
           i === prev.length - 1
@@ -303,6 +356,7 @@ export default function App() {
       )
       es.close()
       eventSourceRef.current = null
+      activeRequestIdRef.current = null
       setLoading(false)
     }
   }
@@ -551,14 +605,26 @@ export default function App() {
                   className="input-textarea"
                   disabled={loading}
                 />
-                <button
-                  className="send-btn"
-                  onClick={() => sendMessage()}
-                  disabled={!canSend}
-                  title="Send message"
-                >
-                  {loading ? '⏳' : '↑'}
-                </button>
+                {loading ? (
+                  <button
+                    className="stop-btn"
+                    onClick={stopStreaming}
+                    title="Stop generating (Esc)"
+                    type="button"
+                  >
+                    ■
+                  </button>
+                ) : (
+                  <button
+                    className="send-btn"
+                    onClick={() => sendMessage()}
+                    disabled={!canSend}
+                    title="Send message"
+                    type="button"
+                  >
+                    ↑
+                  </button>
+                )}
               </div>
               <div className="input-footer">
                 <span className="model-badge">llama3.2</span>

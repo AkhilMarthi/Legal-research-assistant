@@ -55,6 +55,11 @@ class Settings(BaseSettings):
     reranker_cache_dir: str = Field(
         default="/tmp/flashrank_cache", alias="RERANKER_CACHE_DIR"
     )
+    enable_query_rewriting: bool = Field(default=True, alias="ENABLE_QUERY_REWRITING")
+    enable_context_expansion: bool = Field(
+        default=True, alias="ENABLE_CONTEXT_EXPANSION"
+    )
+    context_expansion_window: int = Field(default=1, alias="CONTEXT_EXPANSION_WINDOW")
     max_messages_per_session: int = 10
     embedding_batch_concurrency: int = 5
     llm_temperature: float = 0.1

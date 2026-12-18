@@ -29,7 +29,7 @@
 | 18    | Production Improvements     | ✅ Done |
 | 19    | Legal-Aware Parsing & Page Citations | ✅ Done |
 | 20    | Hybrid Search & Cross-Encoder Reranking | ✅ Done |
-| 21    | Query Rewriting & Context Expansion | ⬜ Todo |
+| 21    | Query Rewriting & Context Expansion | ✅ Done |
 | 22    | Smart Guardrails (Input, PDF & Output) | ⬜ Todo |
 | 23    | Automated RAG Evaluation Suite (`evals/`) | ⬜ Todo |
 | 24    | Prompt & Model Tuning Loop  | ⬜ Todo |
@@ -1431,10 +1431,10 @@ python-backend/app/
 ```
 
 ### Completion Checklist
-- [ ] Standalone query rewriter runs only when `session_id` has non-empty `past_history`
-- [ ] Rewritten query is logged alongside original query for debugging retrieval misses
-- [ ] Adjacent chunk window expansion (`N-1`, `N+1`) merges overlapping text cleanly without duplicates
-- [ ] Multi-turn legal Q&A preserves context without breaking citation accuracy
+- [x] Standalone query rewriter runs only when `session_id` has non-empty `past_history`
+- [x] Rewritten query is logged alongside original query for debugging retrieval misses
+- [x] Adjacent chunk window expansion (`N-1`, `N+1`) merges overlapping text cleanly without duplicates
+- [x] Multi-turn legal Q&A preserves context without breaking citation accuracy
 
 ---
 

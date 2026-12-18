@@ -9,6 +9,7 @@ from qdrant_client.models import (
     FilterSelector,
     Fusion,
     FusionQuery,
+    MatchAny,
     MatchValue,
     Modifier,
     PointStruct,
@@ -23,6 +24,27 @@ from app.schemas.vector_store import SearchResult, VectorStoreInfoResponse
 from app.services.sparse_encoder import build_sparse_vector
 
 logger = logging.getLogger(__name__)
+
+
+def merge_overlapping_texts(left: str, right: str) -> str:
+    """Stitches adjacent chunks while removing overlapping boundary characters."""
+    a = left.strip()
+    b = right.strip()
+    if not a:
+        return b
+    if not b:
+        return a
+    if b in a:
+        return a
+    if a in b:
+        return b
+
+    max_overlap = min(len(a), len(b), 300)
+    for overlap_len in range(max_overlap, 15, -1):
+        if a[-overlap_len:] == b[:overlap_len]:
+            return f"{a}{b[overlap_len:]}"
+
+    return f"{a}\n{b}"
 
 
 class VectorStoreService:
@@ -275,6 +297,103 @@ class VectorStoreService:
             f"[qdrant-search] Qdrant matched {len(response.points)} points, deduplicated to {len(unique_results)} unique chunks"
         )
         return unique_results
+
+    async def expand_context_window(
+        self,
+        results: list[SearchResult],
+        window: Optional[int] = None,
+    ) -> list[SearchResult]:
+        """Fetches adjacent chunks (N-1, N+1) per hit and merges overlapping boundaries cleanly."""
+        win = self._settings.context_expansion_window if window is None else max(0, window)
+        if not results or win <= 0:
+            return results
+
+        needed_by_doc: dict[str, set[int]] = {}
+        for res in results:
+            if not res.documentId:
+                continue
+            indices = needed_by_doc.setdefault(res.documentId, set())
+            for offset in range(-win, win + 1):
+                if offset == 0:
+                    continue
+                target_idx = res.chunkIndex + offset
+                if target_idx < 0:
+                    continue
+                if res.totalChunks and target_idx >= res.totalChunks:
+                    continue
+                indices.add(target_idx)
+
+        if not needed_by_doc:
+            return results
+
+        neighbor_texts: dict[tuple[str, int], str] = {}
+        for res in results:
+            if res.documentId:
+                neighbor_texts[(res.documentId, res.chunkIndex)] = res.text
+
+        for doc_id, indices in needed_by_doc.items():
+            missing = [idx for idx in indices if (doc_id, idx) not in neighbor_texts]
+            if not missing:
+                continue
+            try:
+                records, _ = await self._client.scroll(
+                    collection_name=self._collection_name,
+                    scroll_filter=Filter(
+                        must=[
+                            FieldCondition(
+                                key="documentId",
+                                match=MatchValue(value=doc_id),
+                            ),
+                            FieldCondition(
+                                key="chunkIndex",
+                                match=MatchAny(any=missing),
+                            ),
+                        ]
+                    ),
+                    limit=len(missing),
+                    with_payload=True,
+                )
+            except Exception as exc:
+                logger.debug(
+                    f'[context-expand] skipped neighbor fetch for documentId="{doc_id}": {exc}'
+                )
+                continue
+
+            if not isinstance(records, list):
+                continue
+
+            for rec in records:
+                payload = getattr(rec, "payload", None) or {}
+                raw_idx = payload.get("chunkIndex")
+                raw_text = str(payload.get("text") or "").strip()
+                if raw_idx is not None and raw_text:
+                    neighbor_texts[(doc_id, int(raw_idx))] = raw_text
+
+        expanded_results: list[SearchResult] = []
+        for res in results:
+            stitched = res.text
+            if res.documentId:
+                ordered_indices = sorted(
+                    idx
+                    for idx in range(
+                        max(0, res.chunkIndex - win), res.chunkIndex + win + 1
+                    )
+                    if (res.documentId, idx) in neighbor_texts
+                )
+                if len(ordered_indices) > 1:
+                    stitched = ""
+                    for idx in ordered_indices:
+                        stitched = merge_overlapping_texts(
+                            stitched, neighbor_texts[(res.documentId, idx)]
+                        )
+            expanded_results.append(
+                res.model_copy(update={"expandedText": stitched})
+            )
+
+        logger.info(
+            f"[context-expand] expanded {len(expanded_results)} chunks (window=±{win}, neighbors_loaded={len(neighbor_texts)})"
+        )
+        return expanded_results
 
     async def get_collection_info(self) -> VectorStoreInfoResponse:
         try:

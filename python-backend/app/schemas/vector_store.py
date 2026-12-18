@@ -14,6 +14,7 @@ class SearchResult(BaseModel):
     documentId: str
     filename: str
     text: str
+    expandedText: Optional[str] = None
     chunkIndex: int
     totalChunks: int
     score: float

@@ -40,3 +40,9 @@ class SessionsResponse(BaseModel):
 class ClearSessionResponse(BaseModel):
     success: bool
     message: str
+
+
+class CancelRequestResponse(BaseModel):
+    success: bool
+    cancelled: bool
+    requestId: str

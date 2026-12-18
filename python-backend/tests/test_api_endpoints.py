@@ -1,3 +1,4 @@
+import asyncio
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -256,3 +257,160 @@ async def test_embeddings_and_vector_store_endpoints(
         search = await client.post("/vector-store/search", json={"query": "force majeure"})
         assert search.status_code == 200
         assert search.json()["resultsCount"] == 1
+
+
+@pytest.mark.asyncio
+async def test_chat_rag_stream_cancel_stops_generation_and_skips_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _build_test_app(tmp_path)
+    container = app.state.container
+
+    monkeypatch.setattr(
+        container.embeddings_service,
+        "generate_embedding",
+        AsyncMock(return_value=[0.05] * 768),
+    )
+
+    token_started = asyncio.Event()
+    allow_finish = asyncio.Event()
+
+    async def slow_tokens(messages):
+        yield "Partial "
+        token_started.set()
+        # Simulate slow LLM waiting on next token until cancelled
+        await allow_finish.wait()
+        yield "NeverReached"
+        yield None
+
+    monkeypatch.setattr(container.chat_service, "_iter_ollama_tokens", slow_tokens)
+
+    received_events: list[str] = []
+
+    async def consume_stream(client: httpx.AsyncClient) -> None:
+        async with client.stream(
+            "GET",
+            "/chat/rag/stream",
+            params={
+                "message": "What is force majeure?",
+                "sessionId": "cancel-s1",
+                "requestId": "req-cancel-1",
+            },
+        ) as resp:
+            assert resp.status_code == 200
+            async for line in resp.aiter_lines():
+                if line.strip():
+                    received_events.append(line)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        stream_task = asyncio.create_task(consume_stream(client))
+        await asyncio.wait_for(token_started.wait(), timeout=2.0)
+
+        cancel_res = await client.post("/chat/cancel/req-cancel-1")
+        assert cancel_res.status_code == 200
+        assert cancel_res.json() == {
+            "success": True,
+            "cancelled": True,
+            "requestId": "req-cancel-1",
+        }
+
+        allow_finish.set()
+        await asyncio.wait_for(stream_task, timeout=2.0)
+
+        # Cancelled response must not emit [DONE] or NeverReached token or pollute memory
+        joined = "\n".join(received_events)
+        assert "Partial " in joined
+        assert "NeverReached" not in joined
+        assert "[DONE]" not in joined
+        assert container.memory_service.get_history("cancel-s1") == []
+
+        # Cancelling an unknown/already-finished request returns cancelled=False
+        missing_res = await client.post("/chat/cancel/unknown-id")
+        assert missing_res.status_code == 200
+        assert missing_res.json()["cancelled"] is False
+
+
+@pytest.mark.asyncio
+async def test_multi_turn_query_rewrite_and_expanded_context_in_rag_stream(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    app = _build_test_app(tmp_path)
+    container = app.state.container
+
+    # Populate mock neighbor chunk (chunkIndex=1) via Qdrant scroll
+    container.vector_store_service._client.query_points = AsyncMock(
+        return_value=SimpleNamespace(
+            points=[
+                SimpleNamespace(
+                    id="chunk-0",
+                    score=0.89,
+                    payload={
+                        "chunkId": "chunk-0",
+                        "documentId": "doc-1",
+                        "filename": "labour.pdf",
+                        "text": "The employer shall send the apprenticeship contract for registration.",
+                        "chunkIndex": 0,
+                        "totalChunks": 2,
+                        "pageNumber": 31,
+                        "sectionHeading": "Rule 6",
+                    },
+                )
+            ]
+        )
+    )
+    container.vector_store_service._client.scroll = AsyncMock(
+        return_value=(
+            [
+                SimpleNamespace(
+                    payload={
+                        "chunkIndex": 1,
+                        "text": "Provided that registration must occur within three months of signing.",
+                    }
+                )
+            ],
+            None,
+        )
+    )
+
+    embed_mock = AsyncMock(return_value=[0.05] * 768)
+    monkeypatch.setattr(container.embeddings_service, "generate_embedding", embed_mock)
+
+    rewrite_mock = AsyncMock(
+        return_value="Within how many months must the Rule 6 apprenticeship contract be registered?"
+    )
+    monkeypatch.setattr(container.chat_service, "call_ollama", rewrite_mock)
+
+    captured_messages = []
+
+    async def fake_tokens(messages):
+        captured_messages.append(messages)
+        yield "Three months."
+        yield None
+
+    monkeypatch.setattr(container.chat_service, "_iter_ollama_tokens", fake_tokens)
+
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        # Turn 1 (no history -> no rewrite call)
+        r1 = await client.get(
+            "/chat/rag/stream",
+            params={"message": "Explain Rule 6 registration", "sessionId": "multi-1"},
+        )
+        assert r1.status_code == 200
+        assert rewrite_mock.await_count == 0
+
+        # Turn 2 (follow-up pronoun -> rewrites query before embedding & expands neighbor proviso)
+        r2 = await client.get(
+            "/chat/rag/stream",
+            params={"message": "Within how many months must it be sent?", "sessionId": "multi-1"},
+        )
+        assert r2.status_code == 200
+        assert rewrite_mock.await_count == 1
+        assert embed_mock.await_args_list[1].args[0] == (
+            "Within how many months must the Rule 6 apprenticeship contract be registered?"
+        )
+
+        # Verify neighbor proviso from chunkIndex=1 was merged into <legal_context>
+        system_prompt_text = captured_messages[-1][0].content
+        assert "Provided that registration must occur within three months of signing." in system_prompt_text
