@@ -45,6 +45,7 @@ services:
     env_file: .env
     environment:
       PORT: "3000"
+      QDRANT_COLLECTION: "legal_documents_hybrid"
     ports:
       - "8000:3000"
     volumes:

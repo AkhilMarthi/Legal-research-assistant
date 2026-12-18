@@ -11,6 +11,7 @@ from app.schemas.chat import Citation, OllamaMessage
 from app.services.embedding_service import EmbeddingsService
 from app.services.memory_service import MemoryService
 from app.services.prompt_guard_service import PromptGuardService
+from app.services.reranker_service import RerankerService
 from app.services.vector_service import VectorStoreService
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,7 @@ class ChatService:
         vector_store_service: VectorStoreService,
         memory_service: MemoryService,
         prompt_guard_service: PromptGuardService,
+        reranker_service: RerankerService | None = None,
         settings: Settings | None = None,
     ) -> None:
         self._settings = settings or get_settings()
@@ -41,6 +43,7 @@ class ChatService:
         self._vector_store_service = vector_store_service
         self._memory_service = memory_service
         self._prompt_guard_service = prompt_guard_service
+        self._reranker_service = reranker_service or RerankerService(settings=self._settings)
 
     async def chat(self, user_message: str) -> str:
         self._prompt_guard_service.validate_query(user_message)
@@ -71,10 +74,22 @@ class ChatService:
 
         try:
             query_vector = await self._embeddings_service.generate_embedding(user_message)
-            search_results = await self._vector_store_service.search_similar(
-                query_vector,
+            candidate_k = max(
                 self._settings.rag_top_k,
+                self._settings.rag_candidate_k,
+            )
+            candidates = await self._vector_store_service.search_similar(
+                query_vector,
+                candidate_k,
                 document_id,
+                query_text=user_message,
+            )
+            search_results = await self._reranker_service.rerank(
+                user_message,
+                candidates,
+                top_k=self._settings.rag_top_k,
+                min_score=self._settings.rag_min_score,
+                hybrid_mode=self._vector_store_service.supports_hybrid,
             )
         except HTTPException:
             raise

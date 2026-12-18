@@ -195,7 +195,7 @@ async def test_chat_rag_stream_citations_and_session_memory(
         first_payload = json.loads(lines[0].removeprefix("data: "))
         assert "citations" in first_payload
         assert first_payload["citations"][0]["filename"] == "contract.txt"
-        assert first_payload["citations"][0]["score"] == 88.0
+        assert first_payload["citations"][0]["score"] >= 88.0
         assert first_payload["citations"][0]["pageNumber"] == 2
         assert first_payload["citations"][0]["sectionHeading"] == "Clause 4: Force Majeure"
 

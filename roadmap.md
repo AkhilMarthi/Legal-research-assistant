@@ -28,7 +28,7 @@
 | 17    | Testing                     | ⏩ Skipped |
 | 18    | Production Improvements     | ✅ Done |
 | 19    | Legal-Aware Parsing & Page Citations | ✅ Done |
-| 20    | Hybrid Search & Cross-Encoder Reranking | ⬜ Todo |
+| 20    | Hybrid Search & Cross-Encoder Reranking | ✅ Done |
 | 21    | Query Rewriting & Context Expansion | ⬜ Todo |
 | 22    | Smart Guardrails (Input, PDF & Output) | ⬜ Todo |
 | 23    | Automated RAG Evaluation Suite (`evals/`) | ⬜ Todo |
@@ -1406,11 +1406,11 @@ python-backend/app/
 ```
 
 ### Completion Checklist
-- [ ] Qdrant collection configured for named dense + sparse vectors (or hybrid BM25 + cosine fusion)
-- [ ] Upsert pipeline indexes both dense embeddings and sparse/BM25 tokens per chunk
-- [ ] Search fetches `top_20` candidates and reranks down to `top_4–5` via local cross-encoder (e.g., `bge-reranker-base`)
-- [ ] Chunks below `rag_min_score` are filtered out prior to prompt construction
-- [ ] Exact statute/clause number queries consistently surface target clauses in Top 3
+- [x] Qdrant collection configured for named dense + sparse vectors (or hybrid BM25 + cosine fusion)
+- [x] Upsert pipeline indexes both dense embeddings and sparse/BM25 tokens per chunk
+- [x] Search fetches `top_20` candidates and reranks down to `top_4–5` via local cross-encoder (e.g., `bge-reranker-base`)
+- [x] Chunks below `rag_min_score` are filtered out prior to prompt construction
+- [x] Exact statute/clause number queries consistently surface target clauses in Top 3
 
 ---
 

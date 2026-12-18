@@ -41,11 +41,20 @@ class Settings(BaseSettings):
     upload_dir: str = Field(default="./uploads", alias="UPLOAD_DIR")
     max_file_size_mb: int = Field(default=50, alias="MAX_FILE_SIZE_MB")
 
-    # RAG / AI constants (matching Node.js implementation)
+    # RAG / AI constants
     vector_dimensions: int = 768
     chunk_size: int = 800
     chunk_overlap: int = 150
-    rag_top_k: int = 4
+    rag_candidate_k: int = Field(default=20, alias="RAG_CANDIDATE_K")
+    rag_top_k: int = Field(default=4, alias="RAG_TOP_K")
+    rag_min_score: float = Field(default=0.25, alias="RAG_MIN_SCORE")
+    enable_hybrid_search: bool = Field(default=True, alias="ENABLE_HYBRID_SEARCH")
+    reranker_use_cross_encoder: bool = Field(
+        default=False, alias="RERANKER_USE_CROSS_ENCODER"
+    )
+    reranker_cache_dir: str = Field(
+        default="/tmp/flashrank_cache", alias="RERANKER_CACHE_DIR"
+    )
     max_messages_per_session: int = 10
     embedding_batch_concurrency: int = 5
     llm_temperature: float = 0.1

@@ -32,14 +32,23 @@ async def search(
             detail='Field "query" is required and cannot be empty.',
         )
 
-    limit = body.limit if body.limit and body.limit > 0 else 4
+    limit = body.limit if body.limit and body.limit > 0 else container.settings.rag_top_k
+    candidate_limit = max(limit * 4, container.settings.rag_candidate_k)
     query = body.query.strip()
 
     query_vector = await container.embeddings_service.generate_embedding(query)
-    results = await container.vector_store_service.search_similar(
+    candidates = await container.vector_store_service.search_similar(
         query_vector,
-        limit,
+        candidate_limit,
         body.documentId,
+        query_text=query,
+    )
+    results = await container.reranker_service.rerank(
+        query,
+        candidates,
+        top_k=limit,
+        min_score=container.settings.rag_min_score,
+        hybrid_mode=container.vector_store_service.supports_hybrid,
     )
 
     return SearchResponse(

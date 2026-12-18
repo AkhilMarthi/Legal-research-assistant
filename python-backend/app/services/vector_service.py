@@ -7,46 +7,88 @@ from qdrant_client.models import (
     FieldCondition,
     Filter,
     FilterSelector,
+    Fusion,
+    FusionQuery,
     MatchValue,
+    Modifier,
     PointStruct,
+    Prefetch,
+    SparseVectorParams,
     VectorParams,
 )
 
 from app.core.config import Settings, get_settings
 from app.schemas.documents import DocumentChunk
 from app.schemas.vector_store import SearchResult, VectorStoreInfoResponse
+from app.services.sparse_encoder import build_sparse_vector
 
 logger = logging.getLogger(__name__)
 
 
 class VectorStoreService:
-    """Manages Qdrant collection initialization, vector upserts, search, and deletions."""
+    """Manages Qdrant collection initialization, hybrid (dense + sparse BM25) upserts, search, and deletions."""
 
     def __init__(self, settings: Settings | None = None) -> None:
         self._settings = settings or get_settings()
         self._qdrant_url = self._settings.resolved_qdrant_url
         self._collection_name = self._settings.qdrant_collection
         self._vector_dimensions = self._settings.vector_dimensions
+        self._supports_hybrid = self._settings.enable_hybrid_search
         self._client = AsyncQdrantClient(url=self._qdrant_url)
+
+    @property
+    def supports_hybrid(self) -> bool:
+        return self._supports_hybrid
 
     async def ensure_collection_exists(self) -> None:
         try:
             collections = await self._client.get_collections()
             exists = any(c.name == self._collection_name for c in collections.collections)
             if not exists:
-                logger.info(
-                    f'Collection "{self._collection_name}" not found. Creating with vectorSize={self._vector_dimensions}, distance=Cosine...'
-                )
-                await self._client.create_collection(
-                    collection_name=self._collection_name,
-                    vectors_config=VectorParams(
-                        size=self._vector_dimensions,
-                        distance=Distance.COSINE,
-                    ),
-                )
+                if self._settings.enable_hybrid_search:
+                    logger.info(
+                        f'Collection "{self._collection_name}" not found. Creating HYBRID collection (dense={self._vector_dimensions}D Cosine + sparse BM25 IDF)...'
+                    )
+                    await self._client.create_collection(
+                        collection_name=self._collection_name,
+                        vectors_config={
+                            "dense": VectorParams(
+                                size=self._vector_dimensions,
+                                distance=Distance.COSINE,
+                            )
+                        },
+                        sparse_vectors_config={
+                            "sparse": SparseVectorParams(modifier=Modifier.IDF)
+                        },
+                    )
+                    self._supports_hybrid = True
+                else:
+                    logger.info(
+                        f'Collection "{self._collection_name}" not found. Creating with vectorSize={self._vector_dimensions}, distance=Cosine...'
+                    )
+                    await self._client.create_collection(
+                        collection_name=self._collection_name,
+                        vectors_config=VectorParams(
+                            size=self._vector_dimensions,
+                            distance=Distance.COSINE,
+                        ),
+                    )
+                    self._supports_hybrid = False
                 logger.info(f'Collection "{self._collection_name}" created successfully!')
             else:
-                logger.info(f'Collection "{self._collection_name}" already exists.')
+                info = await self._client.get_collection(self._collection_name)
+                params = getattr(getattr(info, "config", None), "params", None)
+                vectors_cfg = getattr(params, "vectors", None)
+                sparse_cfg = getattr(params, "sparse_vectors", None)
+                has_named_dense = isinstance(vectors_cfg, dict) and "dense" in vectors_cfg
+                has_sparse = isinstance(sparse_cfg, dict) and "sparse" in sparse_cfg
+                self._supports_hybrid = bool(
+                    self._settings.enable_hybrid_search and has_named_dense and has_sparse
+                )
+                mode = "hybrid (dense + sparse)" if self._supports_hybrid else "legacy dense-only"
+                logger.info(
+                    f'Collection "{self._collection_name}" already exists (mode={mode}).'
+                )
         except Exception as exc:
             logger.error(f"Failed to reach Qdrant at {self._qdrant_url}: {exc}")
 
@@ -64,27 +106,41 @@ class VectorStoreService:
             )
 
         logger.info(
-            f'[qdrant-upsert] preparing {len(chunks)} points for collection "{self._collection_name}"'
+            f'[qdrant-upsert] preparing {len(chunks)} points for collection "{self._collection_name}" (hybrid={self._supports_hybrid})'
         )
 
-        points = [
-            PointStruct(
-                id=chunk.id,
-                vector=embeddings[idx],
-                payload={
-                    "chunkId": chunk.id,
-                    "documentId": chunk.documentId,
-                    "filename": chunk.metadata.originalName,
-                    "text": chunk.content,
-                    "chunkIndex": chunk.chunkIndex,
-                    "totalChunks": chunk.metadata.totalChunks,
-                    "characterCount": chunk.characterCount,
-                    "pageNumber": chunk.metadata.pageNumber,
-                    "sectionHeading": chunk.metadata.sectionHeading,
-                },
+        points = []
+        for idx, chunk in enumerate(chunks):
+            if self._supports_hybrid:
+                sparse_input = (
+                    f"{chunk.metadata.sectionHeading} {chunk.content}"
+                    if chunk.metadata.sectionHeading
+                    else chunk.content
+                )
+                vector_value: dict[str, object] | list[float] = {
+                    "dense": embeddings[idx],
+                    "sparse": build_sparse_vector(sparse_input),
+                }
+            else:
+                vector_value = embeddings[idx]
+
+            points.append(
+                PointStruct(
+                    id=chunk.id,
+                    vector=vector_value,
+                    payload={
+                        "chunkId": chunk.id,
+                        "documentId": chunk.documentId,
+                        "filename": chunk.metadata.originalName,
+                        "text": chunk.content,
+                        "chunkIndex": chunk.chunkIndex,
+                        "totalChunks": chunk.metadata.totalChunks,
+                        "characterCount": chunk.characterCount,
+                        "pageNumber": chunk.metadata.pageNumber,
+                        "sectionHeading": chunk.metadata.sectionHeading,
+                    },
+                )
             )
-            for idx, chunk in enumerate(chunks)
-        ]
 
         batch_size = 100
         total_batches = (len(points) + batch_size - 1) // batch_size if points else 0
@@ -109,9 +165,14 @@ class VectorStoreService:
         query_vector: list[float],
         limit: int = 4,
         document_id: Optional[str] = None,
+        query_text: Optional[str] = None,
     ) -> list[SearchResult]:
+        use_hybrid = bool(self._supports_hybrid and query_text and query_text.strip())
+        candidate_limit = max(limit * 3, self._settings.rag_candidate_k)
+
         logger.info(
-            f"[qdrant-search] executing similarity search (limit: {limit}"
+            f"[qdrant-search] executing {'hybrid RRF' if use_hybrid else 'dense'} search "
+            f"(limit: {limit}, candidates: {candidate_limit}"
             f"{f', docFilter: {document_id}' if document_id else ''})..."
         )
 
@@ -128,13 +189,55 @@ class VectorStoreService:
             else None
         )
 
-        response = await self._client.query_points(
-            collection_name=self._collection_name,
-            query=query_vector,
-            limit=max(limit * 3, 12),
-            query_filter=query_filter,
-            with_payload=True,
-        )
+        if use_hybrid and query_text:
+            sparse_query = build_sparse_vector(query_text)
+            if sparse_query.indices:
+                response = await self._client.query_points(
+                    collection_name=self._collection_name,
+                    prefetch=[
+                        Prefetch(
+                            query=query_vector,
+                            using="dense",
+                            limit=candidate_limit,
+                            filter=query_filter,
+                        ),
+                        Prefetch(
+                            query=sparse_query,
+                            using="sparse",
+                            limit=candidate_limit,
+                            filter=query_filter,
+                        ),
+                    ],
+                    query=FusionQuery(fusion=Fusion.RRF),
+                    limit=candidate_limit,
+                    with_payload=True,
+                )
+            else:
+                response = await self._client.query_points(
+                    collection_name=self._collection_name,
+                    query=query_vector,
+                    using="dense",
+                    limit=candidate_limit,
+                    query_filter=query_filter,
+                    with_payload=True,
+                )
+        elif self._supports_hybrid:
+            response = await self._client.query_points(
+                collection_name=self._collection_name,
+                query=query_vector,
+                using="dense",
+                limit=candidate_limit,
+                query_filter=query_filter,
+                with_payload=True,
+            )
+        else:
+            response = await self._client.query_points(
+                collection_name=self._collection_name,
+                query=query_vector,
+                limit=candidate_limit,
+                query_filter=query_filter,
+                with_payload=True,
+            )
 
         unique_results: list[SearchResult] = []
         seen_texts: set[str] = set()
